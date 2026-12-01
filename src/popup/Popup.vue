@@ -14,6 +14,7 @@ import {
 import { useTheme } from '../utils/theme'
 import { startTitleMarquee, stopTitleMarquee } from '../utils/marquee'
 import { formatTimestamp } from '../utils/time'
+import { persistRefs, oneOf, isString } from '../utils/persisted'
 import {
   searchTMDB,
   getTMDBDetails,
@@ -412,7 +413,6 @@ const handleBlur = () => {
 // Quick list: the most recent items in the chosen status, or search results within it
 const RECENT_LIMIT = 4
 const MOVIE_STEP_MINUTES = 10
-const QUICK_FILTER_KEY = 'nyatching_popup_filter'
 type QuickFilter = MediaStatus | 'all'
 const QUICK_FILTERS: QuickFilter[] = ['all', 'watching', 'waiting', 'next', 'completed', 'dropped']
 const quickQuery = ref('')
@@ -420,19 +420,9 @@ const quickFilter = ref<QuickFilter>('watching')
 const isQuickFilterOpen = ref(false)
 const failedPosters = ref<Record<string, boolean>>({})
 
-const loadQuickFilter = async () => {
-  try {
-    const saved = (await browser.storage.local.get(QUICK_FILTER_KEY))[QUICK_FILTER_KEY]
-    if (QUICK_FILTERS.includes(saved as QuickFilter)) quickFilter.value = saved as QuickFilter
-  } catch {
-    // Keep the default
-  }
-}
-
 const setQuickFilter = (filter: QuickFilter) => {
   quickFilter.value = filter
   isQuickFilterOpen.value = false
-  browser.storage.local.set({ [QUICK_FILTER_KEY]: filter }).catch(() => {})
 }
 
 const formatFilter = (filter: QuickFilter) => (filter === 'all' ? 'All' : formatStatus(filter))
@@ -507,7 +497,13 @@ const closeSelects = (event: MouseEvent) => {
 }
 
 onMounted(() => {
-  Promise.all([getAllMedia(), loadQuickFilter()]).then(([list]) => setMedia(list))
+  // Filter, search and tab come back as they were when the popup last closed
+  const restoreState = persistRefs([
+    ['nyatching_popup_filter', quickFilter, oneOf(QUICK_FILTERS)],
+    ['nyatching_popup_query', quickQuery, isString],
+    ['nyatching_popup_tab', popupTab, oneOf(['recent', 'notifications'])],
+  ])
+  Promise.all([getAllMedia(), restoreState]).then(([list]) => setMedia(list))
   detectImdbActiveTab()
   watchNotifications()
   onMediaStorageChange(setMedia)

@@ -22,6 +22,7 @@ import browser from 'webextension-polyfill'
 import { useTheme } from '../utils/theme'
 import { startTitleMarquee, stopTitleMarquee } from '../utils/marquee'
 import { formatTimestamp } from '../utils/time'
+import { persistRefs, oneOf, isString } from '../utils/persisted'
 import SettingsModal from './Settings.vue'
 import DataModal from './DataModal.vue'
 import WatchLinkModal from './WatchLinkModal.vue'
@@ -62,8 +63,17 @@ const githubLink = ref('https://github.com/v1nc3t/nyatching-list')
 const supportLink = ref('https://ko-fi.com/v1nc3t')
 const year = new Date().getFullYear()
 
+// Search, filters and view come back as they were when the dashboard last closed
+const restoreState = persistRefs([
+  ['nyatching_dashboard_search', search, isString],
+  ['nyatching_dashboard_status', statusFilter, oneOf(['all', 'watching', 'waiting', 'next', 'completed', 'dropped'])],
+  ['nyatching_dashboard_type', typeFilter, oneOf(['all', 'show', 'movie'])],
+  ['nyatching_dashboard_view', viewMode, oneOf(['tile', 'list'])],
+])
+
 const loadMedia = async () => {
-  mediaList.value = await getAllMedia()
+  const [list] = await Promise.all([getAllMedia(), restoreState])
+  mediaList.value = list
 }
 
 const syncReleasedEpisodeCaps = async () => {
