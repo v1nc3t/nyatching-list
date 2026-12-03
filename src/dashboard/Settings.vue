@@ -9,7 +9,76 @@ const emit = defineEmits<{
 }>()
 
 const isSaving = ref(false)
-const openMenu = ref<'episode' | 'reminder' | null>(null)
+type SettingKey = 'episode' | 'reminder'
+
+const openMenu = ref<SettingKey | null>(null)
+const helpFor = ref<SettingKey | null>(null)
+
+type HelpSection = { heading: string; points: string[] }
+
+const helpContent: Record<SettingKey, { title: string; sections: HelpSection[] }> = {
+  episode: {
+    title: 'New episodes',
+    sections: [
+      {
+        heading: 'Where the dates come from',
+        points: [
+          'Air dates come from TMDB (The Movie Database), a community-edited catalogue. Only shows linked to TMDB are checked.',
+          'If TMDB has a date wrong or missing, the check is wrong too. A fix on TMDB reaches the extension at the next check.',
+        ],
+      },
+      {
+        heading: 'When it checks',
+        points: [
+          'Once per chosen interval, at 12:00 your local time. If the browser was closed then, it checks when the browser opens again.',
+          'An episode counts as out once its air date is today or earlier on your calendar.',
+        ],
+      },
+      {
+        heading: 'What it does',
+        points: [
+          'Waiting: when the next episode or season is out, the show moves to Watching. This happens even with Notify off; with Notify on you also get a notification.',
+          'Next up: with Notify on, one notification when the show starts airing. It stays in Next up.',
+          'At most 2 new episode notifications a day; the rest come at the next check.',
+        ],
+      },
+      {
+        heading: 'Airing and your region',
+        points: [
+          'TMDB keeps one air date per episode: the first broadcast, usually in the country the show comes from. The date is not adjusted for your country.',
+          'If a season airs in the US in March but reaches Italy in June, you are notified in March, and a waiting show moves to Watching then.',
+          'Dubs, regional streaming releases and later broadcasts in other countries are not known.',
+          'Only the date counts, not the hour. A show that airs late in the evening in the US is usually counted on the next day in Europe, which is when it is available there.',
+        ],
+      },
+    ],
+  },
+  reminder: {
+    title: 'Reminders',
+    sections: [
+      {
+        heading: 'What it does',
+        points: [
+          'Reminds you about Watching titles (shows and movies) with Notify on that you have not updated for the chosen time.',
+          'Any progress update resets the timer. Without one, the reminder comes again after every interval.',
+        ],
+      },
+      {
+        heading: 'When it checks',
+        points: [
+          'Every day at 12:00 your local time. If the browser was closed then, it checks when the browser opens again.',
+          'At most 2 reminders a day, the titles left alone longest first.',
+        ],
+      },
+      {
+        heading: 'Airing and your region',
+        points: [
+          'Reminders do not use air dates or TMDB. They only count the time since your last update, so your region does not change them.',
+        ],
+      },
+    ],
+  },
+}
 
 const settings = ref<AppSettings>({
   newSeasonCheckIntervalHours: 24,
@@ -33,13 +102,13 @@ const intervalLabel = (value: number) =>
 
 const settingFields = computed(() => [
   {
-    key: 'episode' as const,
+    key: 'episode' as SettingKey,
     label: 'New episodes',
     hint: 'A waiting show with a new episode / season moves to watching, and notifies if Notify is on. A next up show notifies once when it starts airing. Never turns this off.',
     value: settings.value.newSeasonCheckIntervalHours,
   },
   {
-    key: 'reminder' as const,
+    key: 'reminder' as SettingKey,
     label: 'Reminders',
     hint: 'Notifies when the set time passes since you updated a watching title.',
     value: settings.value.reminderIntervalHours,
@@ -59,7 +128,7 @@ onUnmounted(() => {
   document.removeEventListener('click', handleClickOutside)
 })
 
-const selectInterval = (key: 'episode' | 'reminder', val: number) => {
+const selectInterval = (key: SettingKey, val: number) => {
   if (key === 'episode') settings.value.newSeasonCheckIntervalHours = val
   else settings.value.reminderIntervalHours = val
   openMenu.value = null
@@ -91,7 +160,18 @@ const handleSave = async () => {
 
       <div class="modal-body">
         <div v-for="field in settingFields" :key="field.key" class="form-group">
-          <label>{{ field.label }}</label>
+          <div class="label-row">
+            <label>{{ field.label }}</label>
+            <button
+              type="button"
+              class="help-btn"
+              :aria-label="`About ${field.label}`"
+              title="How this works"
+              @click="helpFor = field.key"
+            >
+              ?
+            </button>
+          </div>
           <p class="form-hint">{{ field.hint }}</p>
           <div class="select" :class="{ 'is-open': openMenu === field.key }">
             <div class="selected" @click.stop="openMenu = openMenu === field.key ? null : field.key">
@@ -120,6 +200,26 @@ const handleSave = async () => {
         <button type="button" class="primary-btn" :disabled="isSaving" @click="handleSave">
           {{ isSaving ? 'Saving...' : 'Save' }}
         </button>
+      </div>
+    </div>
+
+    <div v-if="helpFor" class="modal-overlay help-overlay" @click.self="helpFor = null">
+      <div class="modal-card help-card" role="dialog" aria-modal="true" :aria-label="helpContent[helpFor].title">
+        <div class="modal-header">
+          <h4>{{ helpContent[helpFor].title }}</h4>
+          <button type="button" class="close-btn" aria-label="Close help" @click="helpFor = null">✕</button>
+        </div>
+        <div class="help-body">
+          <section v-for="section in helpContent[helpFor].sections" :key="section.heading">
+            <h5>{{ section.heading }}</h5>
+            <ul>
+              <li v-for="point in section.points" :key="point">{{ point }}</li>
+            </ul>
+          </section>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="primary-btn" @click="helpFor = null">Got it</button>
+        </div>
       </div>
     </div>
   </div>
@@ -199,6 +299,72 @@ const handleSave = async () => {
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.help-btn {
+  width: 1.3rem;
+  height: 1.3rem;
+  padding: 0;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.help-btn:hover,
+.help-btn:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.help-overlay {
+  z-index: 210;
+}
+
+.help-card {
+  width: 440px;
+}
+
+.help-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.help-body h5 {
+  margin: 0 0 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.help-body ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.help-body li {
+  font-size: 0.82rem;
+  line-height: 1.4;
+  color: var(--text-primary);
 }
 
 .form-hint {
