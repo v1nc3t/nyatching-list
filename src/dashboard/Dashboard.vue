@@ -27,6 +27,7 @@ import SettingsModal from './Settings.vue'
 import DataModal from './DataModal.vue'
 import WatchLinkModal from './WatchLinkModal.vue'
 import { getAiredEpisodeCountForSeason } from '../services/tmdb'
+import { linkAnimeShows } from '../services/anime'
 import {
   loadShowInfo,
   stepSeason as handleSeasonChange,
@@ -79,8 +80,7 @@ const loadMedia = async () => {
 const syncReleasedEpisodeCaps = async () => {
   const shows = mediaList.value.filter(isShow)
   for (const show of shows) {
-    if (!show.tmdbId) continue
-    const info = await loadShowInfo(show.tmdbId)
+    const info = await loadShowInfo(show)
     if (!info) continue
     const aired = getAiredEpisodeCountForSeason(info, show.currentSeason)
     if (!aired) continue
@@ -126,8 +126,11 @@ const releaseCard = (event: Event) => {
 }
 
 onMounted(() => {
-  loadMedia().then(() => {
-    syncReleasedEpisodeCaps().catch(() => {})
+  // Anime link first, so caps come from anime seasons
+  loadMedia().then(async () => {
+    await linkAnimeShows().catch(() => {})
+    mediaList.value = await getAllMedia()
+    await syncReleasedEpisodeCaps().catch(() => {})
   })
   loadNotifications()
 

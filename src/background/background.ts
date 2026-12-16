@@ -6,6 +6,7 @@ if (typeof self !== 'undefined' && typeof (self as any).__LIVE_RELOAD__ === 'und
 import browser from 'webextension-polyfill'
 import { getMediaById, getSettings } from '../storage'
 import { checkReminders, checkShowReleases, parseReleaseNotificationShowId } from './release-poll'
+import { linkAnimeShows } from '../services/anime'
 import {
   ALARM_NAME,
   isMissedReminderCheck,
@@ -15,6 +16,12 @@ import {
 } from './alarm-schedule'
 
 const setupAlarm = async (): Promise<void> => {
+  // Runs on update too: moves anime already in the list to AniList seasons
+  try {
+    await linkAnimeShows()
+  } catch (error) {
+    console.error('[Nyatching Background] Anime link failed:', error)
+  }
   const settings = await getSettings()
   try {
     if (isMissedScheduledCheck(settings)) {

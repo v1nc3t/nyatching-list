@@ -86,6 +86,7 @@ In settings you can set how often to look up waiting shows on TMDB, how long bef
 - Your watchlist and settings are stored **locally** in your browser
 - The extension does **not** create an account
 - Title search and season checks use the public [TMDB API](https://www.themoviedb.org/)
+- Anime seasons and air dates use the public [AniList API](https://anilist.co/); a show's TMDB id is sent to [ARM](https://arm.haglund.dev/) to find its anime entries
 - No personal watchlist data is uploaded to a Nyatching List server
 
 ---
@@ -190,6 +191,8 @@ Bug reports and pull requests are welcome. Please keep changes focused and descr
 This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Movie and TV metadata and posters come from [The Movie Database (TMDB)](https://www.themoviedb.org/).
+
+Anime seasons and air dates come from [AniList](https://anilist.co/). TMDB to AniList id mapping comes from [ARM](https://github.com/BeeeQueue/arm-server).
 
 ---
 

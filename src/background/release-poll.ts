@@ -6,8 +6,10 @@ import {
   getEpisodeCountForSeason,
   getLatestAiredEpisode,
   getTMDBSeasonEpisodes,
+  TMDBShowInfo,
   TMDBTvDetails,
 } from '../services/tmdb'
+import { getAnimeShowInfo, linkAnimeShows } from '../services/anime'
 import {
   decideNextUpRelease,
   decideReleaseAction,
@@ -71,10 +73,9 @@ const sendNotice = async (media: TrackedMedia, notice: ReleaseNotice, id: string
 const resolveShowTotals = (
   show: Show,
   latest: TMDBAiredEpisode | null,
-  tmdbData: TMDBTvDetails | null
+  showInfo: TMDBShowInfo | null
 ): { totalSeasons?: number; totalEpisodes?: number; seasonEpisodeCount?: number } => {
-  const showInfo = parseTMDBShowInfo(tmdbData)
-  const totalSeasons = showInfo?.totalSeasons ?? tmdbData?.number_of_seasons ?? show.totalSeasons
+  const totalSeasons = showInfo?.totalSeasons ?? show.totalSeasons
   const seasonEpisodeCount = showInfo
     ? getEpisodeCountForSeason(showInfo, show.currentSeason)
     : undefined
@@ -112,20 +113,30 @@ type PendingRelease = {
   lastNotifiedEpisode: number
 }
 
-const processShowRelease = async (show: Show): Promise<PendingRelease | null> => {
+/** Anime read AniList seasons; everything else reads TMDB. */
+const loadReleaseInfo = async (
+  show: Show
+): Promise<{ latest: TMDBAiredEpisode | null; info: TMDBShowInfo | null; extra: Partial<Show> } | null> => {
+  if (show.anilistIds?.length) {
+    const anime = await getAnimeShowInfo(show.anilistIds)
+    if (!anime) return null
+    const grew = anime.anilistIds.length > show.anilistIds.length
+    return { latest: anime.info.latestAired, info: anime.info, extra: grew ? { anilistIds: anime.anilistIds } : {} }
+  }
   if (!show.tmdbId) return null
+  const tmdbData = await getTMDBDetails(show.tmdbId, 'show')
+  if (!tmdbData) return null
+  return { latest: await resolveLatestAired(show, tmdbData), info: parseTMDBShowInfo(tmdbData), extra: {} }
+}
 
+const processShowRelease = async (show: Show): Promise<PendingRelease | null> => {
   try {
-    const tmdbData = await getTMDBDetails(show.tmdbId, 'show')
-    if (!tmdbData) return null
+    const loaded = await loadReleaseInfo(show)
+    if (!loaded) return null
 
-    const latest = await resolveLatestAired(show, tmdbData)
-    const { totalSeasons, totalEpisodes, seasonEpisodeCount } = resolveShowTotals(
-      show,
-      latest,
-      tmdbData
-    )
-    const totals = buildShowMetaUpdates(totalSeasons, totalEpisodes)
+    const { latest, info, extra } = loaded
+    const { totalSeasons, totalEpisodes, seasonEpisodeCount } = resolveShowTotals(show, latest, info)
+    const totals = { ...extra, ...buildShowMetaUpdates(totalSeasons, totalEpisodes) }
     const decision =
       show.status === 'next'
         ? decideNextUpRelease(show, latest, totals)
@@ -155,6 +166,9 @@ const processShowRelease = async (show: Show): Promise<PendingRelease | null> =>
 export const checkShowReleases = async (): Promise<void> => {
   const seasonIntervalHours = (await getSettings()).newSeasonCheckIntervalHours ?? 24
   if (seasonIntervalHours <= 0) return
+
+  // Picks up anime added since the last run before reading their seasons
+  await linkAnimeShows().catch((error) => console.error('[Nyatching] Anime link failed:', error))
 
   const now = Date.now()
   const all = await getAllMedia()

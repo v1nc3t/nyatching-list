@@ -122,7 +122,7 @@ export async function saveMedia(item: TrackedMedia): Promise<void> {
 // ==========================================
 
 export type AddMediaInput =
-  | ({ mediaType: 'show'; currentSeason: number; currentEpisode: number; totalSeasons?: number; totalEpisodes?: number } & BaseAddInput)
+  | ({ mediaType: 'show'; currentSeason: number; currentEpisode: number; totalSeasons?: number; totalEpisodes?: number; anilistIds?: number[]; malId?: number; animeChecked?: boolean } & BaseAddInput)
   | ({ mediaType: 'movie'; currentMinutes: number; runtimeMinutes?: number; releaseYear?: number } & BaseAddInput);
 
 interface BaseAddInput {
@@ -195,6 +195,9 @@ export async function addMedia(input: AddMediaInput): Promise<TrackedMedia> {
       currentEpisode: episode,
       totalSeasons: input.totalSeasons,
       totalEpisodes: input.totalEpisodes,
+      anilistIds: input.anilistIds,
+      malId: input.malId,
+      animeChecked: input.animeChecked,
       notify: true,
     };
   } else {
@@ -336,7 +339,7 @@ export const MEDIA_FIELD_GROUPS: { key: MediaFieldGroup; label: string; hint: st
   { key: 'progress', label: 'Progress', hint: 'season, episode, minutes', fields: ['currentSeason', 'currentEpisode', 'currentMinutes'] },
   { key: 'watchLink', label: 'Watch link', hint: 'where you watch it', fields: ['watchingUrl'] },
   { key: 'poster', label: 'Poster', hint: 'poster image path', fields: ['posterPath'] },
-  { key: 'tmdb', label: 'TMDB details', hint: 'TMDB id, season and episode counts, runtime, year', fields: ['tmdbId', 'totalSeasons', 'totalEpisodes', 'runtimeMinutes', 'releaseYear'] },
+  { key: 'tmdb', label: 'TMDB details', hint: 'TMDB and anime ids, season and episode counts, runtime, year', fields: ['tmdbId', 'anilistIds', 'malId', 'animeChecked', 'totalSeasons', 'totalEpisodes', 'runtimeMinutes', 'releaseYear'] },
   { key: 'notify', label: 'Notify setting', hint: 'per-title notify on or off', fields: ['notify'] },
   { key: 'alertHistory', label: 'Alert history', hint: 'when reminders and release alerts last ran', fields: ['lastActivityAt', 'lastRemindedAt', 'lastNotifiedSeason', 'lastNotifiedEpisode', 'awaitingRelease', 'lastReleaseNotifiedAt'] },
 ];

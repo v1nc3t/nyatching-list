@@ -27,6 +27,7 @@ import {
   TMDBShowInfo,
 } from '../services/tmdb'
 import { stepSeason, stepEpisode, stepMinutes, changeStatus } from '../services/progress'
+import { findAnimeByTmdbId, type AnimeLink } from '../services/anime'
 import StatusSelect from '../dashboard/StatusSelect.vue'
 
 // Theme (Shared via extension storage)
@@ -71,6 +72,8 @@ const selectedPosterPath = ref<string | undefined>(undefined)
 const selectedTmdbId = ref<number | undefined>(undefined)
 const selectedTmdbMediaType = ref<'show' | 'movie' | undefined>(undefined)
 const tmdbShowInfo = ref<TMDBShowInfo | null>(null)
+// AniList seasons for an anime; null when the lookup says it is not one, undefined when unknown
+const selectedAnime = ref<AnimeLink | null | undefined>(undefined)
 
 // TMDB Auto-complete State
 const suggestions = ref<TMDBSuggestion[]>([])
@@ -124,7 +127,8 @@ const detectImdbActiveTab = async () => {
           formReleaseYear.value = tmdbData.releaseYear.toString()
         }
         if (tmdbData.mediaType === 'show') {
-          tmdbShowInfo.value = tmdbData.showInfo ?? null
+          selectedAnime.value = await findAnimeByTmdbId(tmdbData.tmdbId)
+          tmdbShowInfo.value = selectedAnime.value?.info ?? tmdbData.showInfo ?? null
           if (tmdbData.totalSeasons) {
             formTotalSeasons.value = tmdbData.totalSeasons.toString()
           }
@@ -299,6 +303,7 @@ const clearTmdbDetails = () => {
   selectedTmdbId.value = undefined
   selectedTmdbMediaType.value = undefined
   tmdbShowInfo.value = null
+  selectedAnime.value = undefined
   formTotalSeasons.value = ''
   formTotalEpisodes.value = ''
   formRuntimeMinutes.value = ''
@@ -393,11 +398,13 @@ const selectSuggestion = async (item: TMDBSuggestion) => {
   }
 
   if (item.mediaType === 'show') {
-    const details = await getTMDBDetails(item.id, 'show')
-    tmdbShowInfo.value = parseTMDBShowInfo(details)
+    const [details, anime] = await Promise.all([getTMDBDetails(item.id, 'show'), findAnimeByTmdbId(item.id)])
+    selectedAnime.value = anime
+    tmdbShowInfo.value = anime?.info ?? parseTMDBShowInfo(details)
     applyShowProgressFromTmdb()
   } else {
     tmdbShowInfo.value = null
+    selectedAnime.value = undefined
     const details = await getTMDBDetails(item.id, 'movie')
     formRuntimeMinutes.value = details?.runtime ? details.runtime.toString() : ''
     applyLatestProgress()
@@ -530,6 +537,7 @@ const closeModal = () => {
   selectedTmdbId.value = undefined
   selectedTmdbMediaType.value = undefined
   tmdbShowInfo.value = null
+  selectedAnime.value = undefined
   suggestions.value = []
   showSuggestions.value = false
   isSelectingSuggestion.value = false
@@ -669,6 +677,9 @@ const handleAddMediaSubmit = async () => {
       currentEpisode: finiteNumber(formEpisode.value, progressMin()),
       posterPath: selectedPosterPath.value,
       tmdbId: selectedTmdbId.value,
+      ...(selectedAnime.value
+        ? { anilistIds: selectedAnime.value.anilistIds, malId: selectedAnime.value.malId }
+        : { animeChecked: selectedAnime.value === null || undefined }),
       ...(formTotalSeasons.value !== '' && !isNaN(totalSeasonsNum)
         ? { totalSeasons: totalSeasonsNum }
         : {}),

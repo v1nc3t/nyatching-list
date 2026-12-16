@@ -9,17 +9,22 @@ import {
   resolveCompletedMovieProgress,
   TMDBShowInfo,
 } from './tmdb'
+import { getAnimeShowInfo } from './anime'
 
 // Progress steps shared by the dashboard cards and the popup quick list
 
-const showInfoCache = new Map<number, TMDBShowInfo>()
+const showInfoCache = new Map<string, TMDBShowInfo>()
 
-export const loadShowInfo = async (tmdbId: number): Promise<TMDBShowInfo | null> => {
-  const cached = showInfoCache.get(tmdbId)
+/** Anime use AniList seasons; never fall back to TMDB, its season numbers differ. */
+export const loadShowInfo = async (show: Show): Promise<TMDBShowInfo | null> => {
+  const anime = show.anilistIds?.length ? show.anilistIds : null
+  if (!anime && !show.tmdbId) return null
+  const key = anime ? `anilist:${anime.join()}` : `tmdb:${show.tmdbId}`
+  const cached = showInfoCache.get(key)
   if (cached) return cached
   try {
-    const info = await getTMDBShowInfo(tmdbId)
-    if (info) showInfoCache.set(tmdbId, info)
+    const info = anime ? (await getAnimeShowInfo(anime))?.info ?? null : await getTMDBShowInfo(show.tmdbId!)
+    if (info) showInfoCache.set(key, info)
     return info
   } catch {
     return null
@@ -33,7 +38,7 @@ export const stepEpisode = async (show: Show, delta: number) => {
     nextEpisode = Math.min(nextEpisode, show.totalEpisodes)
   }
 
-  const info = show.tmdbId ? await loadShowInfo(show.tmdbId) : null
+  const info = await loadShowInfo(show)
   const updatedStatus = statusAfterShowProgress({
     status: show.status,
     season: show.currentSeason,
@@ -82,7 +87,7 @@ export const stepSeason = async (show: Show, delta: number) => {
     nextSeason = Math.min(nextSeason, show.totalSeasons)
   }
 
-  const info = show.tmdbId ? await loadShowInfo(show.tmdbId) : null
+  const info = await loadShowInfo(show)
   const updates: Partial<Show> & { id: string } = {
     id: show.id,
     currentSeason: nextSeason,
@@ -115,10 +120,8 @@ export const changeStatus = async (item: TrackedMedia, newStatus: MediaStatus) =
       updates.currentEpisode = 0
     } else if (newStatus === 'completed') {
       let progress = null
-      if (item.tmdbId) {
-        const info = await loadShowInfo(item.tmdbId)
-        if (info) progress = completedProgressFromShowInfo(info)
-      }
+      const info = await loadShowInfo(item)
+      if (info) progress = completedProgressFromShowInfo(info)
       if (!progress) {
         progress = await resolveCompletedShowProgress(undefined, item)
       }
