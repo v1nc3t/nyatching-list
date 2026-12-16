@@ -13,9 +13,11 @@ A browser extension that helps you keep track of TV shows and movies you are wat
 
 <img src="./docs/img/nyatching-list-dashboard-light.png" alt="Dashboard in light mode" width="100%" />
 
-<img src="./docs/img/nyatching-list-popup-dark.png" alt="Add form in dark mode" width="100%" />
-
-<img src="./docs/img/nyatching-list-popup-light.png" alt="Add form in light mode" width="100%" />
+<p>
+  <img src="./docs/img/nyatching-list-popup-dark.png" alt="Popup add form with search results in dark mode" width="32%" />
+  <img src="./docs/img/nyatching-list-page-dark.png" alt="Popup On this page tab with titles found on the open page" width="32%" />
+  <img src="./docs/img/nyatching-list-alerts-dark.png" alt="Popup notifications tab with new episode alerts" width="32%" />
+</p>
 
 ---
 
@@ -35,11 +37,14 @@ Not available on iOS. Firefox and Chrome on iPhone cannot run this add-on.
 - **Watchlist:** Save shows and movies with a status: watching, waiting, next up, completed, or dropped
 - **Progress tracking:** Track season/episode for shows, and minutes watched for movies
 - **Search:** Find titles with autocomplete powered by [TMDB](https://www.themoviedb.org/)
+- **On this page:** Open the popup on any page (a Wikipedia article, a streaming or review site) and it suggests the titles it finds there, ready to add. The page is read only when you open the popup
+- **Anime seasons:** Anime use [AniList](https://anilist.co/) seasons, so each cour or sequel is its own season with its own air dates. Anime already in your list switch over on their own and keep their progress
 - **IMDb quick add:** Open the extension on an IMDb title page to pre-fill the form
 - **IMDb import:** Load the ratings or watchlist CSV you export from IMDb, pick which titles to add, and set each status or one status for a whole group. Ratings split into movies, ended shows and ongoing shows (completed by default); a watchlist splits into movies and shows (next up by default). Titles already in your list are shown but left alone
 - **Dashboard:** Browse, filter, and manage your full list in a dedicated tab
 - **Notifications:** Desktop alerts when a new episode or season is out
 - **Dark / light theme:** Switch themes from the popup or dashboard
+- **Mobile:** Works in Firefox for Android, with larger buttons on touch screens
 - **Local storage:** Your list stays on your device
 - **Backup:** Export your list, settings, or notification history to JSON and import it back, from the Import / Export button in the dashboard top bar. Pick titles by type and status (all, only some, or all except some), leave out fields you don't need, and choose what to import
 
@@ -73,7 +78,7 @@ Open the dashboard from the popup to:
 
 ### Notifications
 
-Waiting shows with **Notify** on can send a desktop alert when TMDB has a new episode or season. A waiting show with a new episode moves to watching. With **Notify** off, this happens without an alert. A next up show sends one alert when episodes start airing, not one per episode. Watching shows and movies with **Notify** on can send a reminder after they go unchanged for the interval set in settings. At most 2 episode alerts and 2 reminders are sent per day. Click a toast to open your watching link, or the dashboard if none is set. Completed and dropped titles are not notified.
+Waiting shows with **Notify** on can send a desktop alert when TMDB (AniList for anime) has a new episode or season. A waiting show with a new episode moves to watching. With **Notify** off, this happens without an alert. A next up show sends one alert when episodes start airing, not one per episode. Watching shows and movies with **Notify** on can send a reminder after they go unchanged for the interval set in settings. At most 2 episode alerts and 2 reminders are sent per day. Click a toast to open your watching link, or the dashboard if none is set. Completed and dropped titles are not notified.
 
 Checks run at **12:00 PM**. If the browser was closed at that time, the check runs when it next opens.
 

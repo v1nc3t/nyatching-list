@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Nyatching List</title>
-<meta name="description" content="A browser extension for Chrome and Firefox that tracks the TV shows and movies you are watching.">
+<meta name="description" content="A browser extension for Chrome and Firefox that tracks the TV shows, anime and movies you are watching, and tells you when new episodes are out.">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" type="image/png" href="img/logo.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Nyatching List">
-<meta property="og:description" content="Track the shows and movies you are watching.">
+<meta property="og:description" content="Track the shows, anime and movies you are watching.">
 <meta property="og:image" content="https://v1nc3t.github.io/nyatching-list/img/nyatching-list-marquee.png">
 <meta name="twitter:card" content="summary_large_image">
 <style>
@@ -36,6 +36,8 @@
   }
 }
 *, *::before, *::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
 body {
   margin: 0;
   background: var(--bg);
@@ -56,6 +58,7 @@ h1 {
 }
 .tagline {
   margin: 0;
+  max-width: 34rem;
   font: clamp(1rem, 3.5vw, 1.3rem) var(--font-mono);
   color: var(--text-secondary);
 }
@@ -73,39 +76,59 @@ h1 {
 .btn:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
 .btn.alt { background: transparent; color: var(--ink); border-color: var(--border); }
 .btn.alt:hover { border-color: var(--ink); }
-.note, figcaption, h2, h3, .foot { font-family: var(--font-mono); }
+.note, figcaption, h2, h3, .kicker, .toc, .foot { font-family: var(--font-mono); }
 .note { margin: 0; font-size: .75rem; color: var(--text-muted); }
 .hero figure { margin: 3rem 0 0; }
+figure { margin: 0; }
 figcaption { margin-top: .75rem; font-size: .75rem; color: var(--text-muted); }
+
+/* Jump links to each feature */
+.toc { display: flex; flex-wrap: wrap; gap: .4rem 1.25rem; margin: 2.5rem 0 0; padding: 0; list-style: none; font-size: .78rem; }
+.toc a { color: var(--text-secondary); text-decoration: none; border-bottom: 1px solid var(--border); }
+.toc a:hover { color: var(--ink); border-color: var(--ink); }
 
 .feat {
   display: grid;
-  gap: 1.25rem 3rem;
+  gap: 1.5rem 3rem;
   align-items: center;
   padding: 4rem 0;
   border-top: 1px solid var(--border);
+  scroll-margin-top: 1rem;
 }
-h2 { margin: 0 0 .4rem; font-size: 1.15rem; font-weight: 500; letter-spacing: .06em; }
-.feat p { margin: 0; color: var(--text-secondary); }
-/* Popup shots are 1280x800 with the 448px popup centred: show only the popup */
-.crop { overflow: hidden; aspect-ratio: 448 / 540; width: 100%; max-width: 448px; justify-self: center; }
-.crop img { width: 285.714%; max-width: none; margin-left: -92.857%; }
+.kicker { margin: 0 0 .5rem; font-size: .72rem; letter-spacing: .08em; color: var(--text-muted); }
+h2 { margin: 0 0 .6rem; font-size: 1.15rem; font-weight: 500; letter-spacing: .06em; }
+.feat p { margin: 0 0 .75rem; color: var(--text-secondary); }
+.feat a { color: var(--ink); text-decoration-color: var(--border); text-underline-offset: 3px; }
+.feat a:hover { text-decoration-color: var(--ink); }
+.feat b { color: var(--ink); font-weight: 600; }
+.feat ul { margin: 0; padding: 0; list-style: none; color: var(--text-secondary); font-size: .95rem; }
+.feat li { padding: .45rem 0; border-top: 1px solid var(--border); }
+.feat li:last-child { border-bottom: 1px solid var(--border); }
+/* Popup and phone shots are portrait: keep them small and centred */
+.popup { width: 100%; max-width: 360px; justify-self: center; }
+.phones { display: flex; gap: 1rem; justify-content: center; }
+.phones figure { flex: 1; max-width: 240px; }
 @media (min-width: 760px) {
   .feat { grid-template-columns: 3fr 2fr; }
   .feat.flip { grid-template-columns: 2fr 3fr; }
   .feat.flip > :first-child { order: 2; }
+  .feat.tall { grid-template-columns: 1fr 1fr; }
 }
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: 2rem 1.25rem;
   padding: 4rem 0;
   border-top: 1px solid var(--border);
 }
+.grid > h2 { grid-column: 1 / -1; }
 .grid div { border-top: 1px solid var(--border); padding-top: .6rem; }
 h3 { margin: 0 0 .3rem; font-size: .78rem; font-weight: 600; letter-spacing: .06em; color: var(--text-muted); }
 .grid p { margin: 0; font-size: .95rem; }
+
+.cta { padding: 4rem 0; border-top: 1px solid var(--border); text-align: center; }
+.cta .btns { justify-content: center; margin-top: 1.25rem; }
 
 .foot {
   padding: 2rem 16px 3rem;
@@ -119,7 +142,8 @@ h3 { margin: 0 0 .3rem; font-size: .78rem; font-weight: 600; letter-spacing: .06
 @media (max-width: 480px) { .foot nav span[aria-hidden] { display: none; } }
 .foot a { color: inherit; text-decoration: none; }
 .foot a:hover { color: var(--ink); text-decoration: underline; }
-.foot p { margin: 1rem 0 0; text-transform: none; }
+.foot p { margin: .5rem 0 0; text-transform: none; }
+.foot p:first-of-type { margin-top: 1rem; }
 </style>
 </head>
 <body>
@@ -127,52 +151,149 @@ h3 { margin: 0 0 .3rem; font-size: .78rem; font-weight: 600; letter-spacing: .06
   <header class="hero">
     <img class="logo" src="img/logo.png" alt="Nyatching List logo" width="72" height="72">
     <h1>Nyatching List</h1>
-    <p class="tagline">Track the shows and movies you are watching.</p>
+    <p class="tagline">Track the shows, anime and movies you are watching. Know when the next episode is out.</p>
     <div class="btns">
       <a class="btn" href="https://chromewebstore.google.com/detail/nyatching-list/lfclngikmpcnhmgmakapkcmlpkbgjcna">Chrome Web Store</a>
       <a class="btn alt" href="https://addons.mozilla.org/en-US/firefox/addon/nyatching-list/">Firefox Add-ons</a>
     </div>
-    <p class="note">Chrome, Brave, Edge and Firefox (desktop and Android). Free.</p>
+    <p class="note">Chrome, Brave, Edge and Firefox (desktop and Android). Free and open source.</p>
+    <nav aria-label="Features">
+      <ul class="toc">
+        <li><a href="#add">Add titles</a></li>
+        <li><a href="#page">From any page</a></li>
+        <li><a href="#anime">Anime seasons</a></li>
+        <li><a href="#alerts">Alerts</a></li>
+        <li><a href="#phone">On your phone</a></li>
+        <li><a href="#more">More</a></li>
+      </ul>
+    </nav>
     <figure>
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-dashboard-dark.png">
-        <img class="shot" src="img/nyatching-list-dashboard-light.png" width="1280" height="800"
-             alt="Dashboard with watchlist stats, search, filters and tiles for The Bear, Shōgun and Dune: Prophecy">
+        <img class="shot" src="img/nyatching-list-dashboard-light.png" width="1600" height="1000"
+             alt="Dashboard with watchlist stats, search, filters and tiles for Frieren, The Bear, Dune: Part Two, Severance, Chainsaw Man and Spirited Away">
       </picture>
-      <figcaption>Dashboard: browse, filter and manage your whole list.</figcaption>
+      <figcaption>The dashboard: your whole list, with stats, search and filters.</figcaption>
     </figure>
   </header>
 
-  <section class="feat">
-    <div class="crop shot">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-popup-dark.png">
-        <img src="img/nyatching-list-popup-light.png" width="1280" height="800" loading="lazy"
-             alt="Popup add form with a TMDB search result for Dune: Prophecy, a status picker and progress fields">
-      </picture>
-    </div>
+  <section class="feat" id="add">
+    <picture class="popup">
+      <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-popup-dark.png">
+      <img class="shot" src="img/nyatching-list-popup-light.png" width="560" height="750" loading="lazy"
+           alt="Popup add form with TMDB results for Dan Da Dan: the show and two movies, each with poster and year">
+    </picture>
     <div>
-      <h2>Add from the popup</h2>
-      <p>Search TMDB, pick a title, set its status and progress.</p>
+      <p class="kicker">01 · Add</p>
+      <h2>Add a title in seconds</h2>
+      <p>Open the popup, type a few letters and pick the match. Poster, seasons and episode counts fill in for you.</p>
+      <ul>
+        <li>Set a status and where you are: season and episode, or minutes for a movie.</li>
+        <li>On an IMDb title page the form fills itself.</li>
+        <li>Save a watch link to jump back to where you stream it.</li>
+      </ul>
     </div>
   </section>
 
-  <section class="feat flip">
-    <img class="shot" src="img/nyatching-list-dashboard-media.png" width="1280" height="800" loading="lazy"
-         alt="Dashboard list view with season and episode steppers and a status for each show">
+  <section class="feat flip" id="page">
+    <picture class="popup">
+      <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-page-dark.png">
+      <img class="shot" src="img/nyatching-list-page-light.png" width="560" height="750" loading="lazy"
+           alt="Popup On this page tab listing Solo Leveling titles found on a Wikipedia article, each with an add button">
+    </picture>
     <div>
-      <h2>Tiles or list</h2>
-      <p>Step through seasons and episodes, or minutes for movies.</p>
+      <p class="kicker">02 · From any page</p>
+      <h2>It spots what you are reading about</h2>
+      <p>Reading a Wikipedia article, a review or a streaming page? Open the popup and the <b>On this page</b> tab lists the titles it found. One tap adds one.</p>
+      <ul>
+        <li>Reads the page title, main headings, structured data and address.</li>
+        <li>Only when you open the popup, and only that tab.</li>
+        <li>Titles already in your list are left out.</li>
+      </ul>
     </div>
   </section>
 
-  <section class="grid" aria-label="More features">
-    <div><h3>Statuses</h3><p>Watching, waiting, next up, completed, dropped.</p></div>
-    <div><h3>IMDb quick add</h3><p>Open it on an IMDb title page to pre-fill the form.</p></div>
-    <div><h3>IMDb import</h3><p>Bring in your IMDb ratings or watchlist. Pick titles and set their status.</p></div>
-    <div><h3>Notifications</h3><p>An alert when a new episode or season is out.</p></div>
-    <div><h3>Dark / light</h3><p>Switch themes from the popup or dashboard.</p></div>
-    <div><h3>Local storage</h3><p>Your list stays on your device. No account.</p></div>
+  <section class="feat" id="anime">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-list-dark.png">
+      <img class="shot" src="img/nyatching-list-list-light.png" width="1200" height="800" loading="lazy"
+           alt="Dashboard list view: Frieren on season 2 of 3 episode 7 of 10, The Bear, Dune: Part Two, Severance, Chainsaw Man and more, each with steppers and a status">
+    </picture>
+    <div>
+      <p class="kicker">03 · Anime</p>
+      <h2>Anime, season by season</h2>
+      <p>Movie databases often lump several anime cours into one long season. Nyatching List takes anime seasons from <a href="https://anilist.co/">AniList</a> instead, so each cour or sequel is its own season with its own air dates.</p>
+      <ul>
+        <li>Frieren season 2 is season 2, not episode 29 of season 1.</li>
+        <li>Anime already in your list switch over on their own. Your progress moves with them.</li>
+        <li>Step through seasons and episodes in tiles or a compact list.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="feat flip" id="alerts">
+    <picture class="popup">
+      <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-alerts-dark.png">
+      <img class="shot" src="img/nyatching-list-alerts-light.png" width="560" height="750" loading="lazy"
+           alt="Popup notifications tab: Frieren episode 8 is out, Severance season 3 episode 1 is out, and a reminder about Dune: Part Two">
+    </picture>
+    <div>
+      <p class="kicker">04 · Alerts</p>
+      <h2>Know when the next episode is out</h2>
+      <p>Mark a show as <b>waiting</b> when you are caught up. When the next episode airs, it moves back to <b>watching</b> and, if you like, you get a notification.</p>
+      <ul>
+        <li>Next up shows tell you once when they start airing.</li>
+        <li>A gentle reminder for titles you have not touched in a while.</li>
+        <li>Choose how often it checks, or turn it off. At most two of each a day.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="feat tall" id="phone">
+    <div class="phones">
+      <figure>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-mobile-popup-dark.png">
+          <img class="shot" src="img/nyatching-list-mobile-popup-light.png" width="487" height="1055" loading="lazy"
+               alt="Popup on a phone: recent titles with large season and episode buttons">
+        </picture>
+      </figure>
+      <figure>
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="img/nyatching-list-mobile-dashboard-dark.png">
+          <img class="shot" src="img/nyatching-list-mobile-dashboard-light.png" width="487" height="1055" loading="lazy"
+               alt="Dashboard on a phone: Frieren and The Bear tiles stacked in one column">
+        </picture>
+      </figure>
+    </div>
+    <div>
+      <p class="kicker">05 · Mobile</p>
+      <h2>On your phone too</h2>
+      <p>Install it in Firefox for Android and update an episode from the couch.</p>
+      <ul>
+        <li>Layouts fit small screens, one column at a time.</li>
+        <li>Bigger buttons on touch screens.</li>
+        <li>Not available on iPhone: iOS browsers cannot run this add-on.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="grid" id="more" aria-labelledby="more-title">
+    <h2 id="more-title">And also</h2>
+    <div><h3>Five statuses</h3><p>Watching, waiting, next up, completed and dropped.</p></div>
+    <div><h3>IMDb import</h3><p>Bring in your IMDb ratings or watchlist. Pick the titles and set their status.</p></div>
+    <div><h3>Backup and restore</h3><p>Export your list, settings and alerts to a file, and merge it back on any browser.</p></div>
+    <div><h3>Dark and light</h3><p>Switch themes from the popup or the dashboard.</p></div>
+    <div><h3>Private</h3><p>Your list stays in your browser. No account, no server of ours.</p></div>
+    <div><h3>Open source</h3><p>Free, GPL-3.0, on GitHub.</p></div>
+  </section>
+
+  <section class="cta">
+    <h2>Start your list</h2>
+    <div class="btns">
+      <a class="btn" href="https://chromewebstore.google.com/detail/nyatching-list/lfclngikmpcnhmgmakapkcmlpkbgjcna">Chrome Web Store</a>
+      <a class="btn alt" href="https://addons.mozilla.org/en-US/firefox/addon/nyatching-list/">Firefox Add-ons</a>
+    </div>
   </section>
 </main>
 
@@ -183,6 +304,7 @@ h3 { margin: 0 0 .3rem; font-size: .78rem; font-weight: 600; letter-spacing: .06
     <a href="https://github.com/v1nc3t/nyatching-list/blob/main/LICENSE">GPL-3.0 license</a>
   </nav>
   <p>This product uses the TMDB API but is not endorsed or certified by TMDB.</p>
+  <p>Anime seasons and air dates come from AniList.</p>
 </footer>
 </body>
 </html>
