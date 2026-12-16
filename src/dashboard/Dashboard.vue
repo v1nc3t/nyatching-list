@@ -21,11 +21,12 @@ import {
 import browser from 'webextension-polyfill'
 import { useTheme } from '../utils/theme'
 import { startTitleMarquee, stopTitleMarquee } from '../utils/marquee'
-import { formatTimestamp } from '../utils/time'
+import { formatTimestamp, formatMinutes } from '../utils/time'
 import { persistRefs, oneOf, isString } from '../utils/persisted'
 import SettingsModal from './Settings.vue'
 import DataModal from './DataModal.vue'
 import WatchLinkModal from './WatchLinkModal.vue'
+import DurationInput from './DurationInput.vue'
 import { getAiredEpisodeCountForSeason } from '../services/tmdb'
 import { linkAnimeShows } from '../services/anime'
 import {
@@ -247,13 +248,8 @@ const handleMinutesWheel = (event: WheelEvent, movie: Movie) => {
   handleMinutesChange(movie, delta)
 }
 
-const handleMinutesInput = async (event: Event, movie: Movie) => {
-  const target = event.target as HTMLInputElement
-  let newMinutes = parseInt(target.value, 10)
-
-  if (isNaN(newMinutes) || newMinutes < 0) {
-    newMinutes = 0
-  }
+const handleMinutesInput = async (minutes: number | undefined, movie: Movie) => {
+  let newMinutes = minutes ?? 0
 
   let updatedStatus: MediaStatus = movie.status
 
@@ -687,7 +683,7 @@ const formatStatus = (s: string) =>
             <div v-else-if="isMovie(item)" class="progress-container">
               <div class="progress-box scrollable-input-box minutes-box">
                 <div class="progress-info">
-                  <span class="progress-label">Minutes Watched</span>
+                  <span class="progress-label">Watched</span>
                 </div>
                 
                 <div
@@ -695,18 +691,14 @@ const formatStatus = (s: string) =>
                   title="Focus, then scroll to adjust"
                   @wheel="handleMinutesWheel($event, item)"
                 >
-                  <input
-                    type="number"
-                    min="0"
+                  <DurationInput
+                    :model-value="item.currentMinutes"
                     :max="item.runtimeMinutes || undefined"
-                    :value="item.currentMinutes"
                     class="minutes-scroll-input"
-                    step="5"
-                    @input="handleMinutesInput($event, item)"
-                    @wheel.prevent.stop="handleMinutesWheel($event, item)"
+                    :aria-label="`Watched of ${item.title}`"
+                    @update:model-value="handleMinutesInput($event, item)"
                   />
-                  <span v-if="item.runtimeMinutes" class="runtime-suffix">/ {{ item.runtimeMinutes }}m</span>
-                  <span v-else class="runtime-suffix">m</span>
+                  <span v-if="item.runtimeMinutes" class="runtime-suffix">/ {{ formatMinutes(item.runtimeMinutes) }}</span>
                 </div>
               </div>
             </div>
@@ -1635,7 +1627,7 @@ html, body {
 }
 
 .minutes-scroll-input {
-  width: 3rem;
+  width: 4.5rem;
   background: transparent;
   border: none;
   color: var(--text-primary);
