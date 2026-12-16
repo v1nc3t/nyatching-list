@@ -25,6 +25,7 @@ const helpContent: Record<SettingKey, { title: string; sections: HelpSection[] }
         points: [
           'Air dates come from TMDB (The Movie Database), a community-edited catalogue. Only shows linked to TMDB are checked.',
           'If TMDB has a date wrong or missing, the check is wrong too. A fix on TMDB reaches the extension at the next check.',
+          'Anime come from AniList instead. Each cour or sequel there is its own season, so season numbers can differ from TMDB.',
         ],
       },
       {

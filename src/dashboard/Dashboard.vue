@@ -27,6 +27,7 @@ import SettingsModal from './Settings.vue'
 import DataModal from './DataModal.vue'
 import WatchLinkModal from './WatchLinkModal.vue'
 import { getAiredEpisodeCountForSeason } from '../services/tmdb'
+import { linkAnimeShows } from '../services/anime'
 import {
   loadShowInfo,
   stepSeason as handleSeasonChange,
@@ -79,8 +80,7 @@ const loadMedia = async () => {
 const syncReleasedEpisodeCaps = async () => {
   const shows = mediaList.value.filter(isShow)
   for (const show of shows) {
-    if (!show.tmdbId) continue
-    const info = await loadShowInfo(show.tmdbId)
+    const info = await loadShowInfo(show)
     if (!info) continue
     const aired = getAiredEpisodeCountForSeason(info, show.currentSeason)
     if (!aired) continue
@@ -126,8 +126,11 @@ const releaseCard = (event: Event) => {
 }
 
 onMounted(() => {
-  loadMedia().then(() => {
-    syncReleasedEpisodeCaps().catch(() => {})
+  // Anime link first, so caps come from anime seasons
+  loadMedia().then(async () => {
+    await linkAnimeShows().catch(() => {})
+    mediaList.value = await getAllMedia()
+    await syncReleasedEpisodeCaps().catch(() => {})
   })
   loadNotifications()
 
@@ -417,8 +420,16 @@ const formatStatus = (s: string) =>
               :key="item.id"
               class="notif-item"
             >
-              <div v-if="item.posterPath" class="notif-poster">
-                <img :src="item.posterPath" :alt="item.title" />
+              <div class="notif-poster">
+                <img
+                  v-if="item.posterPath && !failedPosters[`notif:${item.id}`]"
+                  :src="item.posterPath"
+                  alt=""
+                  @error="handlePosterError(`notif:${item.id}`)"
+                />
+                <svg viewBox="0 0 24 24" width="18" height="18" v-else class="poster-icon" aria-hidden="true">
+                  <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
               </div>
 
               <div class="notif-body">
@@ -558,7 +569,7 @@ const formatStatus = (s: string) =>
               <img
                 v-if="item.posterPath && !failedPosters[item.id]"
                 :src="item.posterPath"
-                :alt="item.title"
+                alt=""
                 class="poster-img"
                 loading="lazy"
                 @error="handlePosterError(item.id)"
@@ -969,6 +980,10 @@ html, body {
   flex-shrink: 0;
   border-radius: 4px;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
 }
 
 .notif-poster img {
@@ -1391,6 +1406,7 @@ html, body {
   .media-grid.is-list .progress-container {
     flex-direction: column;
     align-items: stretch;
+    gap: 0.25rem;
   }
 }
 
@@ -1460,7 +1476,8 @@ html, body {
   flex-shrink: 0;
   border-radius: 8px;
   overflow: hidden;
-  background: transparent;
+  /* Shows while a poster loads, and behind the placeholder icon */
+  background: var(--accent-soft);
   border: none;
 }
 
@@ -1901,13 +1918,37 @@ html, body {
   }
 
   .media-grid {
-    grid-template-columns: 1fr;
+    /* minmax(0, …): a plain 1fr grows to fit a long one-line title and the page scrolls sideways */
+    grid-template-columns: minmax(0, 1fr);
   }
 
 
   .notif-drawer {
     width: 100%;
     max-width: 100vw;
+  }
+}
+
+/* Phones: "NYATCHING" cannot wrap, so it ran under the header icons */
+@media (max-width: 400px) {
+  .brand h1 {
+    font-size: 0.85rem;
+    letter-spacing: 0.04em;
+  }
+}
+
+/* Touch screens: controls about 40px so a finger hits the right one */
+@media (pointer: coarse) {
+  .stepper-btn,
+  .delete-btn {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    justify-content: center;
+    font-size: 1rem;
+  }
+
+  .link-badge {
+    padding: 0.6rem 0.75rem;
   }
 }
 </style>

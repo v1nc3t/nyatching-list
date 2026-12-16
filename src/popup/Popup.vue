@@ -27,6 +27,8 @@ import {
   TMDBShowInfo,
 } from '../services/tmdb'
 import { stepSeason, stepEpisode, stepMinutes, changeStatus } from '../services/progress'
+import { findAnimeByTmdbId, type AnimeLink } from '../services/anime'
+import { suggestFromActiveTab } from '../services/page-scan'
 import StatusSelect from '../dashboard/StatusSelect.vue'
 
 // Theme (Shared via extension storage)
@@ -71,6 +73,8 @@ const selectedPosterPath = ref<string | undefined>(undefined)
 const selectedTmdbId = ref<number | undefined>(undefined)
 const selectedTmdbMediaType = ref<'show' | 'movie' | undefined>(undefined)
 const tmdbShowInfo = ref<TMDBShowInfo | null>(null)
+// AniList seasons for an anime; null when the lookup says it is not one, undefined when unknown
+const selectedAnime = ref<AnimeLink | null | undefined>(undefined)
 
 // TMDB Auto-complete State
 const suggestions = ref<TMDBSuggestion[]>([])
@@ -124,7 +128,8 @@ const detectImdbActiveTab = async () => {
           formReleaseYear.value = tmdbData.releaseYear.toString()
         }
         if (tmdbData.mediaType === 'show') {
-          tmdbShowInfo.value = tmdbData.showInfo ?? null
+          selectedAnime.value = await findAnimeByTmdbId(tmdbData.tmdbId)
+          tmdbShowInfo.value = selectedAnime.value?.info ?? tmdbData.showInfo ?? null
           if (tmdbData.totalSeasons) {
             formTotalSeasons.value = tmdbData.totalSeasons.toString()
           }
@@ -299,6 +304,7 @@ const clearTmdbDetails = () => {
   selectedTmdbId.value = undefined
   selectedTmdbMediaType.value = undefined
   tmdbShowInfo.value = null
+  selectedAnime.value = undefined
   formTotalSeasons.value = ''
   formTotalEpisodes.value = ''
   formRuntimeMinutes.value = ''
@@ -393,11 +399,13 @@ const selectSuggestion = async (item: TMDBSuggestion) => {
   }
 
   if (item.mediaType === 'show') {
-    const details = await getTMDBDetails(item.id, 'show')
-    tmdbShowInfo.value = parseTMDBShowInfo(details)
+    const [details, anime] = await Promise.all([getTMDBDetails(item.id, 'show'), findAnimeByTmdbId(item.id)])
+    selectedAnime.value = anime
+    tmdbShowInfo.value = anime?.info ?? parseTMDBShowInfo(details)
     applyShowProgressFromTmdb()
   } else {
     tmdbShowInfo.value = null
+    selectedAnime.value = undefined
     const details = await getTMDBDetails(item.id, 'movie')
     formRuntimeMinutes.value = details?.runtime ? details.runtime.toString() : ''
     applyLatestProgress()
@@ -463,8 +471,26 @@ const setItemStatus = (item: TrackedMedia, status: MediaStatus) => {
   if (status !== item.status) runStep(changeStatus(item, status))
 }
 
-// Tabs: recent titles, or the notification log the background writes
-const popupTab = ref<'recent' | 'notifications'>('recent')
+// Tabs: recent titles, the notification log the background writes, or titles found on the open page
+const popupTab = ref<'recent' | 'notifications' | 'page'>('recent')
+const pageSuggestions = ref<TMDBSuggestion[]>([])
+// Titles already in the list are not suggested
+const pageSuggestionsToAdd = computed(() =>
+  pageSuggestions.value.filter(
+    (s) => !allMedia.value.some((m) => m.tmdbId === s.id && m.mediaType === s.mediaType)
+  )
+)
+
+// The tab hides once everything on the page is in the list
+watch(pageSuggestionsToAdd, (list) => {
+  if (!list.length && popupTab.value === 'page') popupTab.value = 'recent'
+})
+
+const addFromPage = (item: TMDBSuggestion) => {
+  errorMessage.value = ''
+  isModalOpen.value = true
+  void selectSuggestion(item)
+}
 const notifications = ref<NotificationItem[]>([])
 const NOTIFICATION_LOG_KEY = 'nyatching_notification_log'
 
@@ -505,6 +531,7 @@ onMounted(() => {
   ])
   Promise.all([getAllMedia(), restoreState]).then(([list]) => setMedia(list))
   detectImdbActiveTab()
+  suggestFromActiveTab().then((list) => (pageSuggestions.value = list))
   watchNotifications()
   onMediaStorageChange(setMedia)
   document.addEventListener('click', closeSelects)
@@ -530,6 +557,7 @@ const closeModal = () => {
   selectedTmdbId.value = undefined
   selectedTmdbMediaType.value = undefined
   tmdbShowInfo.value = null
+  selectedAnime.value = undefined
   suggestions.value = []
   showSuggestions.value = false
   isSelectingSuggestion.value = false
@@ -669,6 +697,9 @@ const handleAddMediaSubmit = async () => {
       currentEpisode: finiteNumber(formEpisode.value, progressMin()),
       posterPath: selectedPosterPath.value,
       tmdbId: selectedTmdbId.value,
+      ...(selectedAnime.value
+        ? { anilistIds: selectedAnime.value.anilistIds, malId: selectedAnime.value.malId }
+        : { animeChecked: selectedAnime.value === null || undefined }),
       ...(formTotalSeasons.value !== '' && !isNaN(totalSeasonsNum)
         ? { totalSeasons: totalSeasonsNum }
         : {}),
@@ -790,7 +821,7 @@ const handleAddMediaSubmit = async () => {
           </button>
         </div>
 
-        <section v-if="mediaCount > 0 || notifications.length > 0" class="quick">
+        <section v-if="mediaCount > 0 || notifications.length > 0 || pageSuggestionsToAdd.length > 0" class="quick">
           <div class="popup-tabs" role="tablist">
             <button
               type="button"
@@ -812,6 +843,19 @@ const handleAddMediaSubmit = async () => {
             >
               Notifications
               <span v-if="notifications.length" class="tab-count">{{ notifications.length }}</span>
+            </button>
+            <button
+              v-if="pageSuggestionsToAdd.length"
+              type="button"
+              role="tab"
+              class="popup-tab"
+              :class="{ active: popupTab === 'page' }"
+              :aria-selected="popupTab === 'page'"
+              title="Titles found on the open page"
+              @click="popupTab = 'page'"
+            >
+              On this page
+              <span class="tab-count">{{ pageSuggestionsToAdd.length }}</span>
             </button>
             <button
               v-if="popupTab === 'notifications' && notifications.length"
@@ -966,6 +1010,36 @@ const handleAddMediaSubmit = async () => {
             </p>
           </template>
 
+          <template v-else-if="popupTab === 'page' && pageSuggestionsToAdd.length">
+            <ul class="quick-list">
+              <li v-for="s in pageSuggestionsToAdd" :key="`${s.mediaType}:${s.id}`" class="quick-row">
+                <img
+                  v-if="s.posterPath && !failedPosters[`page:${s.id}`]"
+                  class="quick-poster"
+                  :src="s.posterPath"
+                  alt=""
+                  loading="lazy"
+                  @error="failedPosters[`page:${s.id}`] = true"
+                />
+                <span v-else class="quick-poster" aria-hidden="true"></span>
+                <div class="quick-info">
+                  <span class="quick-title" :title="s.title">
+                    <span class="title-marquee" @mouseenter="startTitleMarquee" @mouseleave="stopTitleMarquee">
+                      <span class="title-track">{{ s.title }}</span>
+                    </span>
+                  </span>
+                  <span class="notif-time">{{ s.mediaType === 'show' ? 'TV' : 'Movie' }}{{ s.year ? ` · ${s.year}` : '' }}</span>
+                </div>
+                <button
+                  type="button"
+                  class="tab-action page-add"
+                  :aria-label="`Add ${s.title}`"
+                  @click="addFromPage(s)"
+                >+ Add</button>
+              </li>
+            </ul>
+          </template>
+
           <template v-else>
             <ul v-if="notifications.length" class="quick-list">
               <li v-for="n in notifications" :key="n.id" class="quick-row notif-row">
@@ -1079,10 +1153,11 @@ const handleAddMediaSubmit = async () => {
               @click="selectSuggestion(item)"
             >
               <img
-                v-if="item.posterPath"
+                v-if="item.posterPath && !failedPosters[`search:${item.id}`]"
                 :src="item.posterPath"
                 class="suggestion-poster"
-                alt="poster"
+                alt=""
+                @error="failedPosters[`search:${item.id}`] = true"
               />
               <div v-else class="suggestion-poster-placeholder"></div>
 
@@ -1546,6 +1621,11 @@ body::-webkit-scrollbar {
 .tab-action:hover {
   color: var(--text-primary);
   text-decoration: underline;
+}
+
+.page-add {
+  flex-shrink: 0;
+  color: var(--accent);
 }
 
 /* ---------- Quick List ---------- */
@@ -2274,6 +2354,22 @@ a.quick-title:hover {
     min-height: 100dvh;
     max-width: 28rem;
     margin: 0 auto;
+  }
+}
+
+/* Touch screens: controls about 36-40px so a finger hits the right one */
+@media (pointer: coarse) {
+  .step-btn {
+    width: 2.25rem;
+    height: 2.25rem;
+    font-size: 1rem;
+  }
+
+  .notif-dismiss,
+  .page-add,
+  .tab-action {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
   }
 }
 </style>
