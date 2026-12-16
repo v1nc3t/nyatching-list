@@ -7,7 +7,9 @@
 [![TMDB API](https://img.shields.io/badge/API-TMDB-01b4e4?style=flat-square&logo=themoviedatabase&logoColor=white)](https://www.themoviedb.org/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
 
-A browser extension that helps you keep track of TV shows and movies you are watching.
+A browser extension to keep track of the shows, anime and movies you are watching, and know when the next episode is out.
+
+**Website:** [v1nc3t.github.io/nyatching-list](https://v1nc3t.github.io/nyatching-list/)
 
 <img src="./docs/img/nyatching-list-dashboard-dark.png" alt="Dashboard in dark mode" width="100%" />
 
@@ -104,8 +106,12 @@ In settings you can set how often to look up waiting shows on TMDB, how long bef
 | `storage` | Save your watchlist and settings |
 | `alarms` | Run periodic episode and season checks |
 | `notifications` | Show desktop alerts for new episodes or seasons |
+| `activeTab` | Read the open tab's title and headings, only when you open the popup |
+| `scripting` | Run that one read in the open tab |
 | `api.themoviedb.org` | Search titles and check for new seasons |
 | `imdb.com` | Detect the current IMDb title page for quick add |
+
+AniList and ARM need no permission: both allow requests from any extension.
 
 ---
 
@@ -169,20 +175,14 @@ Open the add-on from the Firefox menu under Add-ons. Inspect it from desktop Fir
 
 ## Release Process
 
-This repository uses GitHub Actions to automatically build and release extension packages.
-
-Releases inject `VITE_TMDB_READ_TOKEN` from a GitHub Actions repository secret of the same name. Set that secret once under **Settings → Secrets and variables → Actions**.
+Releases are built by the **Release** GitHub Actions workflow. It injects `VITE_TMDB_READ_TOKEN` from a repository secret of the same name. Set that secret once under **Settings → Secrets and variables → Actions**.
 
 To cut a new release:
 
-1. Update the version number in `package.json` (e.g., `"1.0.1"`).
-2. Commit your changes and push a matching Git tag:
-```bash
-   git add package.json
-   git commit -m "chore: release v1.0.1"
-   git tag v1.0.1
-   git push origin main --tags
-```
+1. Merge your changes into `main`.
+2. Open **Actions → Release → Run workflow** on `main` and pick the bump: `patch` for fixes, `minor` for new features, `major` for breaking changes.
+3. The workflow bumps `package.json`, builds Chrome and Firefox, commits `chore: release vX.Y.Z`, tags it, and attaches `nyatching-chrome.zip`, `nyatching-firefox.zip` and `source-code.zip` to a GitHub release.
+4. Upload the zips to the Chrome Web Store and Firefox Add-ons. Firefox also asks for `source-code.zip`.
 
 ---
 
