@@ -1394,6 +1394,7 @@ html, body {
   .media-grid.is-list .progress-container {
     flex-direction: column;
     align-items: stretch;
+    gap: 0.25rem;
   }
 }
 
@@ -1904,13 +1905,37 @@ html, body {
   }
 
   .media-grid {
-    grid-template-columns: 1fr;
+    /* minmax(0, …): a plain 1fr grows to fit a long one-line title and the page scrolls sideways */
+    grid-template-columns: minmax(0, 1fr);
   }
 
 
   .notif-drawer {
     width: 100%;
     max-width: 100vw;
+  }
+}
+
+/* Phones: "NYATCHING" cannot wrap, so it ran under the header icons */
+@media (max-width: 400px) {
+  .brand h1 {
+    font-size: 0.85rem;
+    letter-spacing: 0.04em;
+  }
+}
+
+/* Touch screens: controls about 40px so a finger hits the right one */
+@media (pointer: coarse) {
+  .stepper-btn,
+  .delete-btn {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+    justify-content: center;
+    font-size: 1rem;
+  }
+
+  .link-badge {
+    padding: 0.6rem 0.75rem;
   }
 }
 </style>

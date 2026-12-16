@@ -2355,4 +2355,20 @@ a.quick-title:hover {
     margin: 0 auto;
   }
 }
+
+/* Touch screens: controls about 36-40px so a finger hits the right one */
+@media (pointer: coarse) {
+  .step-btn {
+    width: 2.25rem;
+    height: 2.25rem;
+    font-size: 1rem;
+  }
+
+  .notif-dismiss,
+  .page-add,
+  .tab-action {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+}
 </style>

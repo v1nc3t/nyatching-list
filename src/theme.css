@@ -163,3 +163,22 @@ input[type='number'] {
     animation: none;
   }
 }
+
+/* Touch screens: small icon buttons get an invisible ~40px tap area, the look stays the same */
+@media (pointer: coarse) {
+  .close-btn,
+  .help-btn,
+  .dismiss-notif-btn,
+  .clear-all-btn {
+    position: relative;
+  }
+
+  .close-btn::after,
+  .help-btn::after,
+  .dismiss-notif-btn::after,
+  .clear-all-btn::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+}
