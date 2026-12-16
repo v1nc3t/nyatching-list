@@ -43,7 +43,8 @@ export default defineManifest({
     page: 'src/dashboard/dashboard.html',
     open_in_tab: true,
   },
-  permissions: ['storage', 'alarms', 'notifications'],
+  // activeTab + scripting read the open page's headings when the popup opens. Neither adds an install warning.
+  permissions: ['storage', 'alarms', 'notifications', 'activeTab', 'scripting'],
   host_permissions: [
     'https://api.themoviedb.org/3/*',
     'https://www.imdb.com/*',

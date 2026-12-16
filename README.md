@@ -87,6 +87,7 @@ In settings you can set how often to look up waiting shows on TMDB, how long bef
 - The extension does **not** create an account
 - Title search and season checks use the public [TMDB API](https://www.themoviedb.org/)
 - Anime seasons and air dates use the public [AniList API](https://anilist.co/); a show's TMDB id is sent to [ARM](https://arm.haglund.dev/) to find its anime entries
+- When you open the popup, the open page's title and main headings are read and searched on TMDB to suggest titles to add. Nothing is read when the popup is closed
 - No personal watchlist data is uploaded to a Nyatching List server
 
 ---
