@@ -420,8 +420,16 @@ const formatStatus = (s: string) =>
               :key="item.id"
               class="notif-item"
             >
-              <div v-if="item.posterPath" class="notif-poster">
-                <img :src="item.posterPath" :alt="item.title" />
+              <div class="notif-poster">
+                <img
+                  v-if="item.posterPath && !failedPosters[`notif:${item.id}`]"
+                  :src="item.posterPath"
+                  alt=""
+                  @error="handlePosterError(`notif:${item.id}`)"
+                />
+                <svg viewBox="0 0 24 24" width="18" height="18" v-else class="poster-icon" aria-hidden="true">
+                  <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                </svg>
               </div>
 
               <div class="notif-body">
@@ -561,7 +569,7 @@ const formatStatus = (s: string) =>
               <img
                 v-if="item.posterPath && !failedPosters[item.id]"
                 :src="item.posterPath"
-                :alt="item.title"
+                alt=""
                 class="poster-img"
                 loading="lazy"
                 @error="handlePosterError(item.id)"
@@ -972,6 +980,10 @@ html, body {
   flex-shrink: 0;
   border-radius: 4px;
   overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
 }
 
 .notif-poster img {
@@ -1464,7 +1476,8 @@ html, body {
   flex-shrink: 0;
   border-radius: 8px;
   overflow: hidden;
-  background: transparent;
+  /* Shows while a poster loads, and behind the placeholder icon */
+  background: var(--accent-soft);
   border: none;
 }
 

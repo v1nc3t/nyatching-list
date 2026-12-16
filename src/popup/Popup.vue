@@ -1153,10 +1153,11 @@ const handleAddMediaSubmit = async () => {
               @click="selectSuggestion(item)"
             >
               <img
-                v-if="item.posterPath"
+                v-if="item.posterPath && !failedPosters[`search:${item.id}`]"
                 :src="item.posterPath"
                 class="suggestion-poster"
-                alt="poster"
+                alt=""
+                @error="failedPosters[`search:${item.id}`] = true"
               />
               <div v-else class="suggestion-poster-placeholder"></div>
 
