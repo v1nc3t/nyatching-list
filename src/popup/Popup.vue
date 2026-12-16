@@ -13,7 +13,7 @@ import {
 } from '../storage'
 import { useTheme } from '../utils/theme'
 import { startTitleMarquee, stopTitleMarquee } from '../utils/marquee'
-import { formatTimestamp } from '../utils/time'
+import { formatTimestamp, formatMinutes } from '../utils/time'
 import { persistRefs, oneOf, isString } from '../utils/persisted'
 import {
   searchTMDB,
@@ -30,6 +30,7 @@ import { stepSeason, stepEpisode, stepMinutes, changeStatus } from '../services/
 import { findAnimeByTmdbId, type AnimeLink } from '../services/anime'
 import { suggestFromActiveTab } from '../services/page-scan'
 import StatusSelect from '../dashboard/StatusSelect.vue'
+import DurationInput from '../dashboard/DurationInput.vue'
 
 // Theme (Shared via extension storage)
 const { theme, toggleTheme } = useTheme()
@@ -983,8 +984,8 @@ const handleAddMediaSubmit = async () => {
                       </div>
                     </div>
                     <div v-else class="quick-steps">
-                      <div class="stepper" title="Minutes watched">
-                        <span class="stepper-val">{{ item.runtimeMinutes ? `${item.currentMinutes}/${item.runtimeMinutes}m` : `${item.currentMinutes}m` }}</span>
+                      <div class="stepper" title="Watched">
+                        <span class="stepper-val">{{ item.runtimeMinutes ? `${formatMinutes(item.currentMinutes)} / ${formatMinutes(item.runtimeMinutes)}` : formatMinutes(item.currentMinutes) }}</span>
                         <button
                           type="button"
                           class="step-btn"
@@ -1313,45 +1314,23 @@ const handleAddMediaSubmit = async () => {
           <template v-else>
             <div class="form-row">
               <div class="form-group">
-                <label for="minutes-input">Minutes Watched</label>
-                <input
+                <label for="minutes-input">Watched</label>
+                <DurationInput
                   id="minutes-input"
-                  v-model.number="formMinutes"
-                  type="number"
-                  min="0"
-                  title="Type a number, or scroll to adjust"
-                  @focus="selectOnFocus"
-                  @pointerdown="placeCaret"
-                  @keydown="typeOverProgress"
-                  @wheel.prevent="
-                    handleNumberWheel($event, formMinutes, (n) => (formMinutes = n), {
-                      min: 0,
-                      max: formRuntimeMinutes ? Number(formRuntimeMinutes) : undefined,
-                      step: 5,
-                    })
-                  "
+                  :model-value="formMinutes"
+                  :max="formRuntimeMinutes ? Number(formRuntimeMinutes) : undefined"
+                  @update:model-value="formMinutes = $event ?? 0"
                 />
               </div>
               <div class="form-group">
                 <label for="runtime-minutes-input">Runtime</label>
-                <input
+                <DurationInput
                   id="runtime-minutes-input"
-                  v-model="formRuntimeMinutes"
-                  type="number"
-                  min="1"
-                  placeholder="e.g. 120"
-                  title="Type a number, or scroll to adjust"
-                  @focus="selectOnFocus"
-                  @pointerdown="placeCaret"
-                  @keydown="typeOverProgress"
-                  @wheel.prevent="
-                    handleNumberWheel(
-                      $event,
-                      formRuntimeMinutes,
-                      (n) => (formRuntimeMinutes = String(n)),
-                      { min: 1, step: 5 },
-                    )
-                  "
+                  :model-value="formRuntimeMinutes === '' ? undefined : Number(formRuntimeMinutes)"
+                  :min="1"
+                  optional
+                  placeholder="e.g. 2h 5m"
+                  @update:model-value="formRuntimeMinutes = $event === undefined ? '' : String($event)"
                 />
               </div>
             </div>
