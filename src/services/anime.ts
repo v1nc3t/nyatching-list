@@ -26,6 +26,8 @@ interface AniListMedia {
   episodes?: number | null
   startDate?: { year?: number | null; month?: number | null; day?: number | null }
   nextAiringEpisode?: { episode: number } | null
+  /** Schedule entries, aired or not: AniList's notYetAired: false does not filter. Top-level entries only. */
+  airingSchedule?: { nodes: { episode: number; airingAt: number }[] } | null
   relations?: { edges: { relationType: string; node: AniListMedia }[] }
 }
 
@@ -48,8 +50,11 @@ export interface AnimeLink {
 }
 
 const FIELDS = 'id idMal format status episodes startDate { year month day } nextAiringEpisode { episode }'
+// AniList returns at most 25 schedule entries per anime here
 const QUERY = `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) {
-  ${FIELDS} relations { edges { relationType node { ${FIELDS} } } } } } }`
+  ${FIELDS} airingSchedule(notYetAired: false, perPage: 25) { nodes { episode airingAt } }
+  relations { edges { relationType node { ${FIELDS} } } } } } }`
+const PAGE_SIZE = 50
 
 const fetchAniList = async (ids: number[]): Promise<AniListMedia[] | null> => {
   try {
@@ -66,6 +71,24 @@ const fetchAniList = async (ids: number[]): Promise<AniListMedia[] | null> => {
     console.error('AniList Error:', err)
     return null
   }
+}
+
+// AniList allows 30 requests a minute while degraded (90 otherwise). One request per anime ran
+// out of that with a bigger list, and the anime over the limit got no release check that day.
+// So a whole list is fetched 50 entries per request and kept for a few minutes.
+const CACHE_MS = 5 * 60 * 1000
+const mediaCache = new Map<number, { media: AniListMedia; at: number }>()
+
+/** Loads AniList entries into the cache, 50 per request. false when a request failed. */
+export const prefetchAnime = async (ids: number[]): Promise<boolean> => {
+  const now = Date.now()
+  const missing = [...new Set(ids)].filter((id) => (mediaCache.get(id)?.at ?? 0) <= now - CACHE_MS)
+  for (let i = 0; i < missing.length; i += PAGE_SIZE) {
+    const media = await fetchAniList(missing.slice(i, i + PAGE_SIZE))
+    if (!media) return false
+    for (const m of media) mediaCache.set(m.id, { media: m, at: now })
+  }
+  return true
 }
 
 /** ARM entries for a TMDB show. [] means not an anime, null means the lookup failed. */
@@ -101,11 +124,24 @@ const withSequel = (list: AniListMedia[]): AniListMedia[] => {
 const orderSeasons = (media: AniListMedia[], keep = isSeason): AniListMedia[] =>
   withSequel(media.filter(keep).sort((a, b) => startKey(a) - startKey(b)))
 
-const toSeason = (m: AniListMedia, tmdbSeason?: number): AnimeSeason => {
+/** Highest episode whose air time has passed, from the schedule. undefined without one. */
+const lastScheduledAired = (m: AniListMedia, now: number): number | undefined => {
+  const aired = (m.airingSchedule?.nodes ?? []).filter((n) => n.airingAt * 1000 <= now).map((n) => n.episode)
+  return aired.length ? Math.max(...aired) : undefined
+}
+
+const toSeason = (m: AniListMedia, tmdbSeason?: number, now = Date.now()): AnimeSeason => {
   const done = DONE_STATUSES.includes(m.status ?? '')
   const next = m.nextAiringEpisode?.episode
-  // shortcut: a releasing entry without a schedule counts 0 aired, use airingSchedule if that shows up wrong
-  const aired = next ? next - 1 : done || m.status === 'HIATUS' ? m.episodes ?? 0 : 0
+  // No next episode while releasing: the last one aired but AniList has not marked it finished,
+  // or the schedule is partial. Read the schedule; counting 0 hid that episode from release checks.
+  // shortcut: only the first 25 schedule entries come back, so very long shows without a next episode undercount
+  const scheduled = next ? undefined : lastScheduledAired(m, now)
+  const aired = next
+    ? next - 1
+    : done
+      ? m.episodes ?? scheduled ?? 0
+      : scheduled ?? (m.status === 'HIATUS' ? m.episodes ?? 0 : 0)
   return { anilistId: m.id, malId: m.idMal ?? undefined, tmdbSeason, episodes: m.episodes || aired, aired, done }
 }
 
@@ -151,11 +187,9 @@ export const findAnimeByTmdbId = async (tmdbId: number): Promise<AnimeLink | nul
 
 /** Live info for a linked anime. anilistIds grows when a new sequel shows up. */
 export const getAnimeShowInfo = async (anilistIds: number[]): Promise<AnimeLink | null> => {
-  const media = await fetchAniList(anilistIds)
-  if (!media) return null
+  if (!(await prefetchAnime(anilistIds))) return null
   // Keep the stored order so saved progress never shifts; only append new sequels
-  const byId = new Map(media.map((m) => [m.id, m]))
-  const stored = anilistIds.map((id) => byId.get(id))
+  const stored = anilistIds.map((id) => mediaCache.get(id)?.media)
   // A missing entry would shift every later season number, so give no info instead
   if (stored.some((m) => !m)) return null
   return toLink(withSequel(stored as AniListMedia[]))
@@ -249,6 +283,17 @@ const selfCheckAnime = (): void => {
   if (airing?.latestAired?.season !== 2 || airing.latestAired.episode !== 5 || airing.ended) {
     throw new Error('releasing season counts aired episodes')
   }
+  // Last episode aired, AniList still says releasing and has no next episode
+  const now = Date.UTC(2026, 11, 17) / 1000
+  const schedule = (eps: number[], aired: number) => ({
+    nodes: eps.map((episode) => ({ episode, airingAt: episode <= aired ? now - 86400 * (aired - episode + 1) : now + 86400 }))
+  })
+  const finale = toSeason({ ...m(2, 12, 'RELEASING', 2026), airingSchedule: schedule([10, 11, 12], 12) }, undefined, now * 1000)
+  if (finale.aired !== 12) throw new Error('aired finale counts while AniList still says releasing')
+  const partial = toSeason({ ...m(2, 24, 'HIATUS', 2026), airingSchedule: schedule([11, 12, 13], 12) }, undefined, now * 1000)
+  if (partial.aired !== 12) throw new Error('future schedule entries are not aired')
+  if (toSeason(m(2, 24, 'HIATUS', 2026), undefined, now * 1000).aired !== 24) throw new Error('hiatus without schedule keeps planned count')
+
   const announced = seasonsToShowInfo([toSeason(m(1, 12, 'FINISHED', 2023)), toSeason(m(2, null, 'NOT_YET_RELEASED'))])
   if (announced?.totalSeasons !== 2 || announced.latestAired?.season !== 1 || announced.ended) {
     throw new Error('announced season is counted, not aired')

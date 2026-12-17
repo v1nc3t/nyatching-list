@@ -9,7 +9,7 @@ import {
   TMDBShowInfo,
   TMDBTvDetails,
 } from '../services/tmdb'
-import { getAnimeShowInfo, linkAnimeShows } from '../services/anime'
+import { getAnimeShowInfo, linkAnimeShows, prefetchAnime } from '../services/anime'
 import {
   decideNextUpRelease,
   decideReleaseAction,
@@ -173,7 +173,10 @@ export const checkShowReleases = async (): Promise<void> => {
   const now = Date.now()
   const all = await getAllMedia()
   const pending: PendingRelease[] = []
-  for (const show of all.filter(isReleaseCheckShow)) {
+  const checked = all.filter(isReleaseCheckShow)
+  // One AniList request for up to 50 entries, instead of one per anime
+  await prefetchAnime(checked.flatMap((show) => show.anilistIds ?? []))
+  for (const show of checked) {
     const found = await processShowRelease(show)
     if (found) pending.push(found)
   }
