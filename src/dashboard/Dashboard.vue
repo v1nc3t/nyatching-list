@@ -28,7 +28,7 @@ import DataModal from './DataModal.vue'
 import WatchLinkModal from './WatchLinkModal.vue'
 import DurationInput from './DurationInput.vue'
 import { getAiredEpisodeCountForSeason } from '../services/tmdb'
-import { linkAnimeShows } from '../services/anime'
+import { linkAnimeShows, prefetchAnime } from '../services/anime'
 import {
   loadShowInfo,
   stepSeason as handleSeasonChange,
@@ -80,6 +80,8 @@ const loadMedia = async () => {
 
 const syncReleasedEpisodeCaps = async () => {
   const shows = mediaList.value.filter(isShow)
+  // One AniList request for the whole list: one per anime used up the rate limit the release check needs
+  await prefetchAnime(shows.flatMap((show) => show.anilistIds ?? []))
   for (const show of shows) {
     const info = await loadShowInfo(show)
     if (!info) continue
