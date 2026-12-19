@@ -38,7 +38,7 @@ export interface Show extends BaseMedia {
   awaitingRelease?: boolean;
   /** When the last new-episode alert for this show was sent. */
   lastReleaseNotifiedAt?: number;
-  /** Anime only: AniList entry per season, in order. Seasons and air dates come from AniList, not TMDB. */
+  /** Anime only: AniList entry per season, in order. Seasons come from AniList; aired episodes and ended come from TMDB. */
   anilistIds?: number[];
   /** MyAnimeList id of the first season. */
   malId?: number;

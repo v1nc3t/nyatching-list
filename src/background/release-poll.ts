@@ -2,12 +2,10 @@ import { getAllMedia, updateMedia, addNotificationLog, getSettings, saveSettings
 import { createOsNotification } from '../utils/notify'
 import {
   getTMDBDetails,
+  getTMDBLatestAired,
   parseTMDBShowInfo,
   getEpisodeCountForSeason,
-  getLatestAiredEpisode,
-  getTMDBSeasonEpisodes,
   TMDBShowInfo,
-  TMDBTvDetails,
 } from '../services/tmdb'
 import { getAnimeShowInfo, linkAnimeShows, prefetchAnime } from '../services/anime'
 import {
@@ -26,12 +24,7 @@ import {
   remindersSentToday,
 } from './reminder-check'
 import { Show, TrackedMedia, isNotifyEnabled } from '../types'
-import {
-  TMDBAiredEpisode,
-  compareAiredEpisodes,
-  getLatestAiredFromEpisodeList,
-  airedEpisodeCountForSeason,
-} from '../services/aired-episode'
+import { TMDBAiredEpisode, airedEpisodeCountForSeason } from '../services/aired-episode'
 
 export const RELEASE_NOTIFICATION_PREFIX = 'nyatching_rel_'
 
@@ -89,23 +82,6 @@ const resolveShowTotals = (
   return { totalSeasons, totalEpisodes: cappedTotal, seasonEpisodeCount }
 }
 
-const resolveLatestAired = async (
-  show: Show,
-  tmdbData: TMDBTvDetails | null
-): Promise<TMDBAiredEpisode | null> => {
-  let latest = getLatestAiredEpisode(tmdbData)
-  const seasonNumber = latest?.season ?? show.currentSeason
-  if (!show.tmdbId || !seasonNumber) return latest
-
-  const episodes = await getTMDBSeasonEpisodes(show.tmdbId, seasonNumber)
-  if (!episodes) return latest
-  const fromSeason = getLatestAiredFromEpisodeList(episodes)
-  if (fromSeason && (!latest || compareAiredEpisodes(fromSeason, latest) > 0)) {
-    return fromSeason
-  }
-  return latest
-}
-
 type PendingRelease = {
   show: Show
   notice: ReleaseNotice
@@ -113,20 +89,21 @@ type PendingRelease = {
   lastNotifiedEpisode: number
 }
 
-/** Anime read AniList seasons; everything else reads TMDB. */
+/** Anime read AniList seasons with TMDB's aired episodes moved onto them; everything else reads TMDB. */
 const loadReleaseInfo = async (
   show: Show
 ): Promise<{ latest: TMDBAiredEpisode | null; info: TMDBShowInfo | null; extra: Partial<Show> } | null> => {
+  if (!show.tmdbId) return null
   if (show.anilistIds?.length) {
-    const anime = await getAnimeShowInfo(show.anilistIds)
+    const anime = await getAnimeShowInfo(show.anilistIds, show.tmdbId)
     if (!anime) return null
     const grew = anime.anilistIds.length > show.anilistIds.length
     return { latest: anime.info.latestAired, info: anime.info, extra: grew ? { anilistIds: anime.anilistIds } : {} }
   }
-  if (!show.tmdbId) return null
   const tmdbData = await getTMDBDetails(show.tmdbId, 'show')
   if (!tmdbData) return null
-  return { latest: await resolveLatestAired(show, tmdbData), info: parseTMDBShowInfo(tmdbData), extra: {} }
+  const latest = await getTMDBLatestAired(show.tmdbId, tmdbData, show.currentSeason)
+  return { latest, info: parseTMDBShowInfo(tmdbData), extra: {} }
 }
 
 const processShowRelease = async (show: Show): Promise<PendingRelease | null> => {
@@ -174,7 +151,7 @@ export const checkShowReleases = async (): Promise<void> => {
   const all = await getAllMedia()
   const pending: PendingRelease[] = []
   const checked = all.filter(isReleaseCheckShow)
-  // One AniList request for up to 50 entries, instead of one per anime
+  // One AniList request for up to 50 entries and one ARM request for up to 100, instead of one per anime
   await prefetchAnime(checked.flatMap((show) => show.anilistIds ?? []))
   for (const show of checked) {
     const found = await processShowRelease(show)
