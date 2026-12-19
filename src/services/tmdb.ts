@@ -1,5 +1,10 @@
 import type { TMDBAiredEpisode, TMDBEpisodeRef } from './aired-episode'
-import { airedEpisodeCountForSeason, getLatestAiredEpisode } from './aired-episode'
+import {
+  airedEpisodeCountForSeason,
+  compareAiredEpisodes,
+  getLatestAiredEpisode,
+  getLatestAiredFromEpisodeList,
+} from './aired-episode'
 import type { MediaStatus } from '../types'
 
 export type { TMDBEpisodeRef, TMDBAiredEpisode } from './aired-episode'
@@ -143,6 +148,25 @@ export const getTMDBSeasonEpisodes = async (
     episode_number: ep.episode_number,
     season_number: typeof ep.season_number === 'number' ? ep.season_number : seasonNumber,
   }))
+}
+
+/** Latest aired episode. Also reads that season's episode list, which TMDB updates before last_episode_to_air. */
+export const getTMDBLatestAired = async (
+  tvId: number,
+  details: TMDBTvDetails | null,
+  fallbackSeason: number
+): Promise<TMDBAiredEpisode | null> => {
+  const latest = getLatestAiredEpisode(details)
+  const seasonNumber = latest?.season ?? fallbackSeason
+  if (!seasonNumber) return latest
+
+  const episodes = await getTMDBSeasonEpisodes(tvId, seasonNumber)
+  if (!episodes) return latest
+  const fromSeason = getLatestAiredFromEpisodeList(episodes)
+  if (fromSeason && (!latest || compareAiredEpisodes(fromSeason, latest) > 0)) {
+    return fromSeason
+  }
+  return latest
 }
 
 export const parseTMDBShowInfo = (details: TMDBTvDetails | null): TMDBShowInfo | null => {

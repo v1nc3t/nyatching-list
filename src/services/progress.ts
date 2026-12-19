@@ -15,15 +15,16 @@ import { getAnimeShowInfo } from './anime'
 
 const showInfoCache = new Map<string, TMDBShowInfo>()
 
-/** Anime use AniList seasons; never fall back to TMDB, its season numbers differ. */
+/** Anime use AniList seasons; never fall back to TMDB's own seasons, their numbers differ. */
 export const loadShowInfo = async (show: Show): Promise<TMDBShowInfo | null> => {
+  const tmdbId = show.tmdbId
+  if (!tmdbId) return null
   const anime = show.anilistIds?.length ? show.anilistIds : null
-  if (!anime && !show.tmdbId) return null
-  const key = anime ? `anilist:${anime.join()}` : `tmdb:${show.tmdbId}`
+  const key = anime ? `anilist:${anime.join()}` : `tmdb:${tmdbId}`
   const cached = showInfoCache.get(key)
   if (cached) return cached
   try {
-    const info = anime ? (await getAnimeShowInfo(anime))?.info ?? null : await getTMDBShowInfo(show.tmdbId!)
+    const info = anime ? (await getAnimeShowInfo(anime, tmdbId))?.info ?? null : await getTMDBShowInfo(tmdbId)
     if (info) showInfoCache.set(key, info)
     return info
   } catch {
