@@ -97,7 +97,17 @@ export async function getMediaById(id: string): Promise<TrackedMedia | undefined
   return media.find((item) => item.id === id);
 }
 
-export async function saveMedia(item: TrackedMedia): Promise<void> {
+/**
+ * Every write reads the whole list and stores it back, and the popup, dashboard and background
+ * can do so at once. One at a time, or the slower one erases what the other just added.
+ */
+const withMediaLock = <T>(write: () => Promise<T>): Promise<T> =>
+  navigator.locks.request('nyatching_media', write) as Promise<T>;
+
+export const saveMedia = (item: TrackedMedia): Promise<void> => withMediaLock(() => putMedia(item));
+
+/** Call only while holding the media lock. */
+async function putMedia(item: TrackedMedia): Promise<void> {
   if (!isStorageAvailable()) return;
 
   const mediaList = await getAllMedia();
@@ -134,7 +144,10 @@ interface BaseAddInput {
   tmdbId?: number;
 }
 
-export async function addMedia(input: AddMediaInput): Promise<TrackedMedia> {
+export const addMedia = (input: AddMediaInput): Promise<TrackedMedia> =>
+  withMediaLock(() => insertMedia(input));
+
+async function insertMedia(input: AddMediaInput): Promise<TrackedMedia> {
   if (!input.title || typeof input.title !== 'string' || input.title.trim() === '') {
     throw new Error('[Nyatching List] Valid title is required.');
   }
@@ -210,7 +223,7 @@ export async function addMedia(input: AddMediaInput): Promise<TrackedMedia> {
     };
   }
 
-  await saveMedia(newItem);
+  await putMedia(newItem);
   return newItem;
 }
 
@@ -219,7 +232,10 @@ export type UpdateMediaInput = { id: string } & (
   | Partial<Omit<Movie, 'id' | 'mediaType' | 'updatedAt'>>
 );
 
-export async function updateMedia(input: UpdateMediaInput): Promise<TrackedMedia> {
+export const updateMedia = (input: UpdateMediaInput): Promise<TrackedMedia> =>
+  withMediaLock(() => patchMedia(input));
+
+async function patchMedia(input: UpdateMediaInput): Promise<TrackedMedia> {
   const { id, ...updates } = input;
 
   if (!id || typeof id !== 'string' || id.trim() === '') {
@@ -265,7 +281,7 @@ export async function updateMedia(input: UpdateMediaInput): Promise<TrackedMedia
       lastActivityAt: resolveActivityAt(existingItem, showUpdates, now),
     };
 
-    await saveMedia(updatedShow);
+    await putMedia(updatedShow);
     return updatedShow;
   }
 
@@ -287,7 +303,7 @@ export async function updateMedia(input: UpdateMediaInput): Promise<TrackedMedia
       lastActivityAt: resolveActivityAt(existingItem, movieUpdates, now),
     };
 
-    await saveMedia(updatedMovie);
+    await putMedia(updatedMovie);
     return updatedMovie;
   }
 
@@ -300,9 +316,10 @@ export async function updateMedia(input: UpdateMediaInput): Promise<TrackedMedia
 
 export async function deleteMedia(id: string): Promise<void> {
   if (!isStorageAvailable()) return;
-  const mediaList = await getAllMedia();
-  const filteredList = mediaList.filter((item) => item.id !== id);
-  await setStorageData({ [STORAGE_KEY]: filteredList });
+  await withMediaLock(async () => {
+    const mediaList = await getAllMedia();
+    await setStorageData({ [STORAGE_KEY]: mediaList.filter((item) => item.id !== id) });
+  });
 }
 
 // ==========================================
@@ -452,7 +469,10 @@ const mediaKey = (m: Pick<TrackedMedia, 'id' | 'mediaType' | 'tmdbId'>): string 
   m.tmdbId ? `${m.mediaType}:${m.tmdbId}` : m.id;
 
 /** Never removes titles; when a title is in both, the newer copy wins field by field (fields missing from the file keep their value). */
-export async function mergeMedia(items: unknown[]): Promise<NonNullable<ImportResult['media']>> {
+export const mergeMedia = (items: unknown[]): Promise<NonNullable<ImportResult['media']>> =>
+  withMediaLock(() => mergeIntoList(items));
+
+async function mergeIntoList(items: unknown[]): Promise<NonNullable<ImportResult['media']>> {
   const list = await getAllMedia();
   const indexByKey = new Map(list.map((m, i) => [mediaKey(m), i]));
   // A file exported without TMDB details has no tmdbId, so also match on id.

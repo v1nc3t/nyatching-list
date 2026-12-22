@@ -31,7 +31,8 @@ const helpContent: Record<SettingKey, { title: string; sections: HelpSection[] }
       {
         heading: 'When it checks',
         points: [
-          'Once per chosen interval, at 12:00 your local time. If the browser was closed then, it checks when the browser opens again.',
+          'Every time the browser starts, then once per chosen interval while it stays open.',
+          'If TMDB or AniList cannot be reached, it tries again within the hour.',
           'An episode counts as out once its air date is today or earlier on your calendar.',
         ],
       },
@@ -40,7 +41,7 @@ const helpContent: Record<SettingKey, { title: string; sections: HelpSection[] }
         points: [
           'Waiting: when the next episode or season is out, the show moves to Watching. This happens even with Notify off; with Notify on you also get a notification.',
           'Next up: with Notify on, one notification when the show starts airing. It stays in Next up.',
-          'At most 2 new episode notifications a day; the rest come at the next check.',
+          'At most 2 desktop notifications for new episodes a day. Other waiting shows still move to Watching and are listed under notifications; other next up shows notify at a later check.',
         ],
       },
       {
@@ -98,20 +99,31 @@ const intervalOptions = [
   { label: '1 Year', value: 8760 },
 ]
 
+// Reminders run once a day, so hours only make sense for episode checks
+const episodeIntervalOptions = [
+  intervalOptions[0],
+  { label: '1 Hour', value: 1 },
+  { label: '6 Hours', value: 6 },
+  { label: '12 Hours', value: 12 },
+  ...intervalOptions.slice(1),
+]
+
 const intervalLabel = (value: number) =>
-  intervalOptions.find((opt) => opt.value === value)?.label ?? 'Select interval'
+  episodeIntervalOptions.find((opt) => opt.value === value)?.label ?? 'Select interval'
 
 const settingFields = computed(() => [
   {
     key: 'episode' as SettingKey,
     label: 'New episodes',
-    hint: 'A waiting show with a new episode / season moves to watching, and notifies if Notify is on. A next up show notifies once when it starts airing. Never turns this off.',
+    hint: 'Checked when the browser starts, then at this interval. A waiting show with a new episode / season moves to watching, and notifies if Notify is on. A next up show notifies once when it starts airing. Never turns this off.',
+    options: episodeIntervalOptions,
     value: settings.value.newSeasonCheckIntervalHours,
   },
   {
     key: 'reminder' as SettingKey,
     label: 'Reminders',
     hint: 'Notifies when the set time passes since you updated a watching title.',
+    options: intervalOptions,
     value: settings.value.reminderIntervalHours,
   },
 ])
@@ -183,7 +195,7 @@ const handleSave = async () => {
             </div>
             <div v-show="openMenu === field.key" class="options">
               <label
-                v-for="opt in intervalOptions"
+                v-for="opt in field.options"
                 :key="opt.value"
                 class="option-item"
                 :class="{ active: field.value === opt.value }"

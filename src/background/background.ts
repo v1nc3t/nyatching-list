@@ -9,13 +9,15 @@ import { checkReminders, checkShowReleases, parseReleaseNotificationShowId } fro
 import { linkAnimeShows } from '../services/anime'
 import {
   ALARM_NAME,
-  isMissedReminderCheck,
-  isMissedScheduledCheck,
   isReleaseCheckDue,
+  isReminderCheckDue,
   scheduleReleaseCheckAlarm,
 } from './alarm-schedule'
 
+/** Browser start, install and update: always poll, whatever the interval says. */
 const setupAlarm = async (): Promise<void> => {
+  // First, so a background stopped halfway through the poll still has an alarm to wake it
+  await scheduleReleaseCheckAlarm()
   // Runs on update too: moves anime already in the list to AniList seasons
   try {
     await linkAnimeShows()
@@ -24,15 +26,12 @@ const setupAlarm = async (): Promise<void> => {
   }
   const settings = await getSettings()
   try {
-    if (isMissedScheduledCheck(settings)) {
-      console.log('[Nyatching Background] Missed episode check; running now.')
-      await checkShowReleases()
-    }
+    await checkShowReleases()
   } catch (error) {
-    console.error('[Nyatching Background] Catch-up episode check failed:', error)
+    console.error('[Nyatching Background] Startup episode check failed:', error)
   }
   try {
-    if (isMissedReminderCheck(settings)) {
+    if (isReminderCheckDue(settings)) {
       console.log('[Nyatching Background] Missed reminder check; running now.')
       await checkReminders()
     }
@@ -78,6 +77,12 @@ if (browser.notifications?.onClicked) {
 browser.runtime.onInstalled.addListener(() => setupAlarm())
 browser.runtime.onStartup.addListener(() => setupAlarm())
 
+// Turning the extension off and on drops its alarms without firing either event above
+browser.alarms
+  .get(ALARM_NAME)
+  .then((alarm) => (alarm ? undefined : scheduleReleaseCheckAlarm()))
+  .catch((error) => console.error('[Nyatching Background] Failed to restore the alarm:', error))
+
 browser.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== ALARM_NAME) return
   try {
@@ -89,7 +94,7 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
         console.error('[Nyatching Background] Scheduled episode check failed:', error)
       }
     }
-    if ((settings.reminderIntervalHours ?? -1) > 0) {
+    if (isReminderCheckDue(settings)) {
       try {
         await checkReminders()
       } catch (error) {
@@ -108,7 +113,8 @@ browser.alarms.onAlarm.addListener(async (alarm) => {
 const handleRuntimeMessage = async (message: unknown): Promise<{ status: string }> => {
   const type = (message as { type?: string }).type
   if (type === 'SETTINGS_UPDATED') {
-    await setupAlarm()
+    // An overdue check runs from the alarm within a minute, so saving settings never waits for it
+    await scheduleReleaseCheckAlarm()
     return { status: 'success' }
   }
   return { status: 'ignored' }

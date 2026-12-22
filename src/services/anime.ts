@@ -252,7 +252,7 @@ const toLink = (
   tmdbSeasons = new Map<number, number>()
 ): AnimeLink | null => {
   const seasons = ordered.map((m) => toSeason(m, tmdbSeasons.get(m.id)))
-  const info = seasonsToShowInfo(seasons, toAnimeEpisode(seasons, tmdb), tmdb.ended)
+  const info = seasonsToShowInfo(seasons, toAnimeEpisode(seasons, tmdb), tmdb.ended && seasons.every((s) => s.done))
   if (!info) return null
   return { anilistIds: seasons.map((s) => s.anilistId), malId: seasons[0].malId, seasons, info }
 }
@@ -421,6 +421,10 @@ const selfCheckAnime = (): void => {
     new Map([[1, 1], [2, 1]])
   )
   if (latest(announced) !== '2x12' || announced?.info.totalSeasons !== 3) throw new Error('announced season is counted, not aired')
+
+  if (announced.info.ended) throw new Error('announced season means not ended')
+  const airing = toLink([m(1, 12, 'RELEASING', 2026)], tmdb([12], 1, 12, true), new Map([[1, 1]]))
+  if (airing?.info.ended) throw new Error('AniList still airing means not ended')
 
   const unaired: TmdbAiring = { seasons: [], latestAired: null, ended: false }
   if (toLink([m(1, 12, 'NOT_YET_RELEASED')], unaired)?.info.latestAired !== null) throw new Error('nothing aired yet')

@@ -122,8 +122,10 @@ export async function getTMDBDetails(
   mediaType: 'show' | 'movie'
 ): Promise<TMDBTvDetails | TMDBMovieDetails | null> {
   const endpoint = mediaType === 'show' ? `/tv/${id}` : `/movie/${id}`
+  // TMDB lets browsers keep an answer for hours; no-cache asks if it changed, so new episodes show up
   const res = await fetch(`${TMDB_BASE_URL}${endpoint}`, {
-    headers: defaultHeaders
+    headers: defaultHeaders,
+    cache: 'no-cache',
   })
 
   if (!res.ok) return null
@@ -136,6 +138,7 @@ export const getTMDBSeasonEpisodes = async (
 ): Promise<TMDBEpisodeRef[] | null> => {
   const res = await fetch(`${TMDB_BASE_URL}/tv/${tvId}/season/${seasonNumber}`, {
     headers: defaultHeaders,
+    cache: 'no-cache',
   })
 
   if (!res.ok) return null
@@ -191,14 +194,23 @@ export const parseTMDBShowInfo = (details: TMDBTvDetails | null): TMDBShowInfo |
 
   if (!totalSeasons) return null
 
+  const latestAired = getLatestAiredEpisode(details)
+  const next = details.next_episode_to_air
+  // An episode still to air means more is coming, even when TMDB already says Ended
+  const moreToAir = Boolean(
+    next &&
+      (next.season_number ?? 0) > 0 &&
+      !(latestAired?.season === next.season_number && latestAired?.episode === next.episode_number)
+  )
+
   return {
     totalSeasons,
     seasons,
     lastSeason: lastSeason
       ? { ...lastSeason, episodeCount: Math.max(1, lastSeason.episodeCount) }
       : { seasonNumber: totalSeasons, episodeCount: 1 },
-    latestAired: getLatestAiredEpisode(details),
-    ended: details.status === 'Ended' || details.status === 'Canceled',
+    latestAired,
+    ended: (details.status === 'Ended' || details.status === 'Canceled') && !moreToAir,
   }
 }
 
@@ -215,7 +227,7 @@ export const statusAfterShowProgress = (input: {
   if (status === 'dropped') return status
 
   const latest = info?.latestAired
-  const atLastAired = Boolean(latest && latest.season === nextSeason && latest.episode === nextEpisode)
+  const atLastAired = Boolean(latest && latest.season === nextSeason && nextEpisode >= latest.episode)
   if (atLastAired && info && latest) {
     const seasonsToCome = info.totalSeasons > latest.season
     if (!info.ended || seasonsToCome) return 'waiting'
@@ -229,7 +241,9 @@ export const statusAfterShowProgress = (input: {
 
 export const getTMDBShowInfo = async (id: number): Promise<TMDBShowInfo | null> => {
   const details = await getTMDBDetails(id, 'show')
-  return parseTMDBShowInfo(details)
+  const info = parseTMDBShowInfo(details)
+  // Same source as the release check, so both agree on the last episode
+  return info && { ...info, latestAired: await getTMDBLatestAired(id, details, 1) }
 }
 
 export const getEpisodeCountForSeason = (
@@ -413,6 +427,7 @@ const selfCheckShowProgressStatus = (): void => {
   }
   if (step() !== 'waiting') throw new Error('last aired episode of an ongoing show waits')
   if (step({ info: endedShow }) !== 'completed') throw new Error('last aired episode of an ended show completes')
+  if (step({ nextEpisode: 9 }) !== 'waiting') throw new Error('past the last known episode waits')
   if (step({ info: { ...endedShow, totalSeasons: 3 } }) !== 'waiting') {
     throw new Error('later seasons stay waiting')
   }
@@ -446,6 +461,13 @@ const selfCheckShowProgressStatus = (): void => {
     last_episode_to_air: { season_number: 2, episode_number: 8 },
   })
   if (!endedParsed?.ended) throw new Error('ended series is ended')
+  const stillAiring = parseTMDBShowInfo({
+    status: 'Ended',
+    number_of_seasons: 2,
+    last_episode_to_air: { season_number: 2, episode_number: 8 },
+    next_episode_to_air: { season_number: 2, episode_number: 9, air_date: '2999-01-01' },
+  })
+  if (stillAiring?.ended) throw new Error('a scheduled episode means not ended')
 }
 
 selfCheckShowProgressStatus()
