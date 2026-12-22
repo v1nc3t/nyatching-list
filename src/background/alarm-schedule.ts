@@ -1,25 +1,21 @@
 import browser from 'webextension-polyfill'
 import { AppSettings } from '../types'
 import { getSettings } from '../storage'
-import {
-  computeNextAlarmWhen,
-  isNoonCheckDue,
-  nextNotifyAt,
-  notifyAtOnDate,
-  shouldCatchUpMissedCheck,
-} from './release-check'
+import { nextNotifyAt, nextReleaseCheckAt, notifyAtOnDate } from './release-check'
 
 export const ALARM_NAME = 'nyatching_daily_check'
 
 export const nextReleaseCheckTimestamp = (
   settings: AppSettings,
   now: number = Date.now()
-): number | null => {
-  return computeNextAlarmWhen(
-    settings.newSeasonCheckIntervalHours ?? 24,
-    settings.lastReleaseCheckAt,
-    now
-  )
+): number | null =>
+  nextReleaseCheckAt(settings.newSeasonCheckIntervalHours ?? 24, settings.lastReleaseCheckAt, now)
+
+/** Today's noon has passed and reminders have not run since. */
+export const isReminderCheckDue = (settings: AppSettings, now: number = Date.now()): boolean => {
+  if ((settings.reminderIntervalHours ?? -1) <= 0) return false
+  const todaySlot = notifyAtOnDate(now)
+  return now >= todaySlot && (settings.lastReminderCheckAt ?? 0) < todaySlot
 }
 
 export const nextReminderCheckTimestamp = (
@@ -27,7 +23,7 @@ export const nextReminderCheckTimestamp = (
   now: number = Date.now()
 ): number | null => {
   if ((settings.reminderIntervalHours ?? -1) <= 0) return null
-  return nextNotifyAt(now)
+  return isReminderCheckDue(settings, now) ? now : nextNotifyAt(now)
 }
 
 export const nextCheckTimestamp = (settings: AppSettings, now: number = Date.now()): number | null => {
@@ -38,8 +34,10 @@ export const nextCheckTimestamp = (settings: AppSettings, now: number = Date.now
   return Math.min(...times)
 }
 
-export const isReleaseCheckDue = (settings: AppSettings, now: number = Date.now()): boolean =>
-  isNoonCheckDue(settings.newSeasonCheckIntervalHours ?? 24, settings.lastReleaseCheckAt, now)
+export const isReleaseCheckDue = (settings: AppSettings, now: number = Date.now()): boolean => {
+  const when = nextReleaseCheckTimestamp(settings, now)
+  return when !== null && when <= now
+}
 
 export const scheduleReleaseCheckAlarm = async (
   settings?: AppSettings
@@ -71,20 +69,4 @@ export const notifySettingsUpdated = async (settings: AppSettings): Promise<void
     console.error('[Nyatching List] Background did not acknowledge settings:', error)
     await scheduleReleaseCheckAlarm(settings)
   }
-}
-
-export const isMissedScheduledCheck =(settings: AppSettings, now: number = Date.now()): boolean => {
-  return shouldCatchUpMissedCheck(
-    settings.newSeasonCheckIntervalHours ?? 24,
-    settings.lastReleaseCheckAt,
-    now
-  )
-}
-
-export const isMissedReminderCheck = (settings: AppSettings, now: number = Date.now()): boolean => {
-  if ((settings.reminderIntervalHours ?? -1) <= 0) return false
-  const last = settings.lastReminderCheckAt ?? 0
-  if (last <= 0) return false
-  const todaySlot = notifyAtOnDate(now)
-  return now >= todaySlot && last < todaySlot
 }

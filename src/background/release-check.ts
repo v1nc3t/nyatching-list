@@ -44,54 +44,36 @@ export const nextNotifyAt = (now: number = Date.now()): number => {
   return tomorrow.getTime()
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000
+const HOUR_MS = 60 * 60 * 1000
 
-/** Local noons between the last check's noon and today's noon. */
-const noonsSince = (lastCheckAt: number, now: number): number =>
-  Math.round((notifyAtOnDate(now) - notifyAtOnDate(lastCheckAt)) / DAY_MS)
-
-/** Today's noon has arrived, and this interval's noon slot has not run yet. */
-export const isNoonCheckDue = (
+/** When the next poll is due, now if none ran yet. null when polling is off. */
+export const nextReleaseCheckAt = (
   intervalHours: number,
   lastCheckAt: number | undefined,
   now: number = Date.now()
-): boolean => {
-  if (intervalHours <= 0) return false
-  const todaySlot = notifyAtOnDate(now)
-  const last = lastCheckAt ?? 0
-  if (now < todaySlot || last >= todaySlot) return false
-  if (intervalHours <= 24 || last <= 0) return true
-  return noonsSince(last, now) * 24 >= intervalHours
-}
-
-export const computeNextAlarmWhen = (
-  seasonIntervalHours: number,
-  lastReleaseCheckAt: number | undefined,
-  now: number = Date.now()
 ): number | null => {
-  if (seasonIntervalHours <= 0) return null
-
-  let when = nextNotifyAt(now)
-  const last = lastReleaseCheckAt ?? 0
-  if (last > 0 && seasonIntervalHours > 24) {
-    const due = new Date(notifyAtOnDate(last))
-    due.setDate(due.getDate() + Math.ceil(seasonIntervalHours / 24))
-    while (when < due.getTime()) {
-      const nextDay = new Date(when)
-      nextDay.setDate(nextDay.getDate() + 1)
-      when = nextDay.getTime()
-    }
-  }
-  return when
+  if (intervalHours <= 0) return null
+  const last = lastCheckAt ?? 0
+  // A last check in the future means the clock was moved back
+  return last > 0 && last <= now ? last + intervalHours * HOUR_MS : now
 }
 
-export const shouldCatchUpMissedCheck = (
-  seasonIntervalHours: number,
-  lastReleaseCheckAt: number | undefined,
-  now: number = Date.now()
-): boolean => {
-  if ((lastReleaseCheckAt ?? 0) <= 0) return false
-  return isNoonCheckDue(seasonIntervalHours, lastReleaseCheckAt, now)
+const RETRY_OFFLINE_MS = HOUR_MS / 12
+const RETRY_PARTIAL_MS = HOUR_MS
+
+/**
+ * The time to store as the last check. After failures it is moved back so the next poll comes
+ * early: in 5 minutes when every show failed (no network yet), in an hour when some did.
+ */
+export const lastCheckAfter = (
+  checked: number,
+  failed: number,
+  intervalHours: number,
+  now: number
+): number => {
+  if (failed === 0) return now
+  const retry = failed === checked ? RETRY_OFFLINE_MS : RETRY_PARTIAL_MS
+  return now - Math.max(0, intervalHours * HOUR_MS - retry)
 }
 
 export const buildShowMetaUpdates = (
@@ -113,10 +95,16 @@ export const formatEpisodeLabel = (latest: TMDBAiredEpisode): string =>
 
 export const nextEpisodeToWatch = (
   show: Show,
+  latest: TMDBAiredEpisode,
   seasonEpisodeCount?: number
 ): TMDBAiredEpisode => {
-  const cap = seasonEpisodeCount && seasonEpisodeCount > 0 ? seasonEpisodeCount : undefined
-  if (cap !== undefined && show.currentEpisode >= cap) {
+  // The count only ends a season once a later one airs: TMDB can list too few episodes, and some
+  // shows number them across seasons (One Piece S22 starts at 1089)
+  if (
+    latest.season > show.currentSeason &&
+    seasonEpisodeCount &&
+    show.currentEpisode >= seasonEpisodeCount
+  ) {
     return { season: show.currentSeason + 1, episode: 1 }
   }
   return { season: show.currentSeason, episode: show.currentEpisode + 1 }
@@ -154,7 +142,7 @@ export const decideReleaseAction = (
     return { notify: false, notice: null, updates: metaUpdates, watchNow: false }
   }
 
-  const next = nextEpisodeToWatch(show, seasonEpisodeCount)
+  const next = nextEpisodeToWatch(show, latest, seasonEpisodeCount)
   if (!hasAired(latest, next)) {
     return { notify: false, notice: null, updates: metaUpdates, watchNow: false }
   }
@@ -218,20 +206,17 @@ export const decideNextUpRelease = (
 export const selfCheckReleaseSchedule = (): void => {
   const at = (day: number, hour: number, minute = 0) =>
     new Date(2026, 8, day, hour, minute, 0, 0).getTime()
-  const last = at(14, 12, 5)
+  const last = at(14, 18)
 
-  if (!isNoonCheckDue(24, last, at(15, 12, 0))) throw new Error('daily noon is due')
-  if (isNoonCheckDue(24, last, at(15, 11, 59))) throw new Error('before noon is not due')
-  if (isNoonCheckDue(24, at(15, 12, 5), at(15, 13, 0))) throw new Error('already ran this noon')
-  if (!isNoonCheckDue(168, last, at(21, 12, 0))) throw new Error('weekly noon is due')
-  if (isNoonCheckDue(168, last, at(20, 12, 0))) throw new Error('weekly is early')
-  if (isNoonCheckDue(-1, last, at(15, 12, 0))) throw new Error('never is off')
-  if (shouldCatchUpMissedCheck(24, undefined, at(15, 12, 0))) throw new Error('first check waits')
-  if (!shouldCatchUpMissedCheck(24, last, at(15, 12, 2))) throw new Error('catch-up uses noon')
-  if (computeNextAlarmWhen(168, last, at(21, 11, 0)) !== at(21, 12, 0)) {
-    throw new Error('weekly alarm stays on the due noon')
-  }
-  if (computeNextAlarmWhen(24, last, last) !== at(15, 12, 0)) throw new Error('daily alarm is next noon')
+  if (nextReleaseCheckAt(6, last, at(14, 19)) !== at(15, 0)) throw new Error('interval counts from the last check')
+  if (nextReleaseCheckAt(24, undefined, last) !== last) throw new Error('first check is due now')
+  if (nextReleaseCheckAt(24, at(20, 0), last) !== last) throw new Error('clock moved back is due now')
+  if (nextReleaseCheckAt(-1, last, last) !== null) throw new Error('never is off')
+  const retryIn = (checked: number, failed: number, hours: number) =>
+    nextReleaseCheckAt(hours, lastCheckAfter(checked, failed, hours, last), last)! - last
+  if (retryIn(3, 0, 24) !== 24 * HOUR_MS) throw new Error('a good check waits the full interval')
+  if (retryIn(3, 3, 24) !== RETRY_OFFLINE_MS) throw new Error('an offline check retries soon')
+  if (retryIn(3, 1, 24) !== RETRY_PARTIAL_MS) throw new Error('a partial failure retries in an hour')
 
   const blankNext = (over: Partial<Show> = {}): Show => ({
     id: 'n',
@@ -267,6 +252,12 @@ export const selfCheckReleaseSchedule = (): void => {
   if (decideReleaseAction(atE3, { season: 1, episode: 3 }, {}).watchNow) {
     throw new Error('nothing new stays waiting')
   }
+  const absolute = blankNext({ status: 'waiting', currentSeason: 22, currentEpisode: 1120 })
+  if (!decideReleaseAction(absolute, { season: 22, episode: 1121 }, {}, 60).watchNow) {
+    throw new Error('episode numbers above the season count still move to watching')
+  }
+  const finale = decideReleaseAction({ ...atE3, currentEpisode: 10 }, { season: 2, episode: 1 }, {}, 10)
+  if (finale.updates.lastNotifiedSeason !== 2) throw new Error('a finished season continues in the next')
   const told = decideReleaseAction(
     { ...atE3, lastNotifiedSeason: 1, lastNotifiedEpisode: 4 },
     { season: 1, episode: 4 },

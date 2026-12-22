@@ -13,7 +13,9 @@ import { getAnimeShowInfo } from './anime'
 
 // Progress steps shared by the dashboard cards and the popup quick list
 
-const showInfoCache = new Map<string, TMDBShowInfo>()
+// Short, so a dashboard left open for days does not judge progress by old episodes
+const CACHE_MS = 5 * 60 * 1000
+const showInfoCache = new Map<string, { info: TMDBShowInfo; at: number }>()
 
 /** Anime use AniList seasons; never fall back to TMDB's own seasons, their numbers differ. */
 export const loadShowInfo = async (show: Show): Promise<TMDBShowInfo | null> => {
@@ -22,10 +24,10 @@ export const loadShowInfo = async (show: Show): Promise<TMDBShowInfo | null> => 
   const anime = show.anilistIds?.length ? show.anilistIds : null
   const key = anime ? `anilist:${anime.join()}` : `tmdb:${tmdbId}`
   const cached = showInfoCache.get(key)
-  if (cached) return cached
+  if (cached && Date.now() - cached.at < CACHE_MS) return cached.info
   try {
     const info = anime ? (await getAnimeShowInfo(anime, tmdbId))?.info ?? null : await getTMDBShowInfo(tmdbId)
-    if (info) showInfoCache.set(key, info)
+    if (info) showInfoCache.set(key, { info, at: Date.now() })
     return info
   } catch {
     return null
@@ -40,7 +42,15 @@ export const stepEpisode = async (show: Show, delta: number) => {
   }
 
   const info = await loadShowInfo(show)
-  const updatedStatus = statusAfterShowProgress({
+  // No answer from TMDB or AniList: at the last known episode, wait. If more is out, the release
+  // check moves it back to watching; completed would never be checked again.
+  const waitOffline =
+    !info &&
+    show.tmdbId &&
+    show.status !== 'dropped' &&
+    nextEpisode !== show.currentEpisode &&
+    nextEpisode === show.totalEpisodes
+  const updatedStatus = waitOffline ? 'waiting' : statusAfterShowProgress({
     status: show.status,
     season: show.currentSeason,
     episode: show.currentEpisode,

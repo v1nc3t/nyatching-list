@@ -65,7 +65,7 @@ If you are already on an IMDb title page, the form can fill itself in for you.
 
 ### Track progress
 
-- **Shows:** Update the current season and episode from the dashboard
+- **Shows:** Update the current season and episode from the dashboard. Reaching the last aired episode moves the show to waiting while more is to come, or to completed once it has ended
 - **Movies:** Update how many minutes you have watched
 - **Notify:** Turn reminders and new-episode alerts on or off
 
@@ -80,9 +80,9 @@ Open the dashboard from the popup to:
 
 ### Notifications
 
-Waiting shows with **Notify** on can send a desktop alert when TMDB has a new episode or season. A waiting show with a new episode moves to watching. With **Notify** off, this happens without an alert. A next up show sends one alert when episodes start airing, not one per episode. Watching shows and movies with **Notify** on can send a reminder after they go unchanged for the interval set in settings. At most 2 episode alerts and 2 reminders are sent per day. Click a toast to open your watching link, or the dashboard if none is set. Completed and dropped titles are not notified.
+Waiting shows with **Notify** on can send a desktop alert when TMDB has a new episode or season. A waiting show with a new episode moves to watching. With **Notify** off, this happens without an alert. A next up show sends one alert when episodes start airing, not one per episode. Watching shows and movies with **Notify** on can send a reminder after they go unchanged for the interval set in settings. At most 2 episode alerts and 2 reminders are sent to the desktop per day; further waiting shows still move to watching and are listed in the notification history. Click a toast to open your watching link, or the dashboard if none is set. Completed and dropped titles are not notified.
 
-Checks run at **12:00 PM**. If the browser was closed at that time, the check runs when it next opens.
+New episodes are checked **every time the browser starts**, then at the interval set in settings (1 hour to 1 year) while it stays open. If TMDB or AniList cannot be reached, the check is tried again within the hour. Reminders run at **12:00 PM**, or when the browser next opens if it was closed then.
 
 In settings you can set how often to look up waiting shows on TMDB, how long before a watching reminder, or turn either off (`Never`).
 
