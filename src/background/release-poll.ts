@@ -1,13 +1,8 @@
-import { getAllMedia, getMediaById, updateMedia, addNotificationLog, getSettings, saveSettings } from '../storage'
+import { getAllMedia, editMedia, addNotificationLog, getSettings, saveSettings } from '../storage'
 import { createOsNotification } from '../utils/notify'
-import {
-  getTMDBDetails,
-  getTMDBLatestAired,
-  parseTMDBShowInfo,
-  getEpisodeCountForSeason,
-  TMDBShowInfo,
-} from '../services/tmdb'
-import { getAnimeShowInfo, linkAnimeShows, prefetchAnime } from '../services/anime'
+import { completeShowInfo, getTMDBDetails, TMDBShowInfo } from '../services/tmdb'
+import { getAnimeShowInfo, isUnchanged, linkAnimeShows, prefetchAnime, moveUpdates } from '../services/anime'
+import { lastAiredIn } from '../services/show-info'
 import {
   decideNextUpRelease,
   decideReleaseAction,
@@ -19,13 +14,12 @@ import {
 import {
   buildReminderNotice,
   isReminderDue,
-  pickReleases,
+  RELEASES_PER_DAY,
   pickReminders,
   releasesSentToday,
   remindersSentToday,
 } from './reminder-check'
 import { Show, TrackedMedia, isNotifyEnabled, isShow } from '../types'
-import { TMDBAiredEpisode, airedEpisodeCountForSeason } from '../services/aired-episode'
 
 export const RELEASE_NOTIFICATION_PREFIX = 'nyatching_rel_'
 
@@ -71,89 +65,73 @@ const sendNotice = async (
   }
 }
 
-const resolveShowTotals = (
-  show: Show,
-  latest: TMDBAiredEpisode | null,
-  showInfo: TMDBShowInfo | null
-): { totalSeasons?: number; totalEpisodes?: number; seasonEpisodeCount?: number } => {
-  const totalSeasons = showInfo?.totalSeasons ?? show.totalSeasons
-  const seasonEpisodeCount = showInfo
-    ? getEpisodeCountForSeason(showInfo, show.currentSeason)
-    : undefined
-  const totalEpisodes =
-    airedEpisodeCountForSeason(latest, show.currentSeason, seasonEpisodeCount) ?? show.totalEpisodes
-  const cappedTotal =
-    typeof totalEpisodes === 'number' && totalEpisodes > 0
-      ? Math.max(totalEpisodes, show.currentEpisode)
-      : totalEpisodes
+type ReleaseInfo = { info: TMDBShowInfo | null; updates: Partial<Show> }
 
-  return { totalSeasons, totalEpisodes: cappedTotal, seasonEpisodeCount }
-}
-
-type PendingRelease = {
-  show: Show
-  notice: ReleaseNotice
-  lastNotifiedSeason: number
-  lastNotifiedEpisode: number
-}
-
-/** Anime read AniList seasons with TMDB's aired episodes moved onto them; everything else reads TMDB. */
-const loadReleaseInfo = async (
-  show: Show
-): Promise<{ latest: TMDBAiredEpisode | null; info: TMDBShowInfo | null; extra: Partial<Show> } | null> => {
+/**
+ * Anime read AniList seasons with TMDB's aired episodes moved onto them; everything else reads TMDB.
+ * `updates` holds new seasons, or progress moved to other seasons. null when a lookup failed.
+ */
+const loadReleaseInfo = async (show: Show): Promise<ReleaseInfo | null> => {
   if (!show.tmdbId) return null
-  if (show.anilistIds?.length) {
-    const anime = await getAnimeShowInfo(show.anilistIds, show.tmdbId)
-    if (!anime) return null
-    const grew = anime.anilistIds.length > show.anilistIds.length
-    return { latest: anime.info.latestAired, info: anime.info, extra: grew ? { anilistIds: anime.anilistIds } : {} }
+  if (!show.anilistIds?.length) {
+    const details = await getTMDBDetails(show.tmdbId, 'show')
+    return details && { info: await completeShowInfo(show.tmdbId, details), updates: {} }
   }
-  const tmdbData = await getTMDBDetails(show.tmdbId, 'show')
-  if (!tmdbData) return null
-  const latest = await getTMDBLatestAired(show.tmdbId, tmdbData, show.currentSeason)
-  return { latest, info: parseTMDBShowInfo(tmdbData), extra: {} }
+  const link = await getAnimeShowInfo(show.anilistIds, show.tmdbId)
+  if (!link) return null
+  const moved = await moveUpdates(show, link)
+  if (moved !== null) return moved ?? null
+  return { info: link.info, updates: { anilistIds: link.anilistIds } }
 }
 
-/** Saves what is new for one show and returns its alert. Throws when the lookup failed. */
-const processShowRelease = async (show: Show): Promise<PendingRelease | null> => {
+const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** Checks one show and saves what is new. Resolves to whether a desktop alert was sent. */
+const processShowRelease = async (show: Show, canToast: boolean, now: number): Promise<boolean> => {
   const loaded = await loadReleaseInfo(show)
   if (!loaded) throw new Error('No answer from TMDB or AniList')
 
-  const { latest, info, extra } = loaded
-  const { totalSeasons, totalEpisodes, seasonEpisodeCount } = resolveShowTotals(show, latest, info)
-  const totals = { ...extra, ...buildShowMetaUpdates(totalSeasons, totalEpisodes) }
+  const { info } = loaded
+  const moved: Show = { ...show, ...loaded.updates }
+  const aired = info ? lastAiredIn(info, moved.currentSeason) : undefined
+  const totals = {
+    ...loaded.updates,
+    ...buildShowMetaUpdates(info?.totalSeasons, aired && Math.max(aired, moved.currentEpisode)),
+  }
   const decision =
     show.status === 'next'
-      ? decideNextUpRelease(show, latest, totals)
-      : decideReleaseAction(show, latest, totals, seasonEpisodeCount)
+      ? decideNextUpRelease(moved, info?.latestAired ?? null, totals)
+      : decideReleaseAction(moved, info, totals)
 
-  // Deleted or changed by the user while the lookup ran: their change wins
-  const current = await getMediaById(show.id)
-  if (
-    !current ||
-    !isShow(current) ||
-    current.status !== show.status ||
-    current.currentSeason !== show.currentSeason ||
-    current.currentEpisode !== show.currentEpisode
-  ) {
-    return null
-  }
-
-  const { lastNotifiedSeason, lastNotifiedEpisode, ...meta } = decision.updates
-  if (decision.watchNow) meta.status = 'watching'
-  // Polls run often: only write real changes, a write bumps updatedAt and redraws open pages
-  const changed = (Object.keys(meta) as (keyof typeof meta)[]).some(
-    (key) => JSON.stringify(meta[key]) !== JSON.stringify(current[key])
-  )
-  if (changed) await updateMedia({ id: show.id, ...meta })
-
-  return isNotifyEnabled(current) &&
-    decision.notify &&
-    decision.notice &&
-    lastNotifiedSeason !== undefined &&
-    lastNotifiedEpisode !== undefined
-    ? { show, notice: decision.notice, lastNotifiedSeason, lastNotifiedEpisode }
-    : null
+  let notice: ReleaseNotice | null = null
+  let toast = false
+  const saved = await editMedia(show.id, (current) => {
+    // Changed by the user while the lookup ran: their change wins
+    if (!isShow(current) || !isUnchanged(current, show)) return null
+    if (isNotifyEnabled(current)) notice = decision.notice
+    toast = Boolean(notice) && canToast
+    // Past the daily limit a next up show is still next up, so a later check alerts it.
+    // A waiting show moves to watching and is not checked again, so it is logged now.
+    if (!toast && show.status === 'next') notice = null
+    const updates: Partial<Show> = {
+      ...decision.updates,
+      ...(decision.watchNow ? { status: 'watching' } : {}),
+      ...(toast ? { lastReleaseNotifiedAt: now } : {}),
+    }
+    if (!notice) {
+      delete updates.lastNotifiedSeason
+      delete updates.lastNotifiedEpisode
+    }
+    // Polls run often: only write real changes, a write bumps updatedAt and redraws open pages
+    const changed = (Object.keys(updates) as (keyof Show)[]).some((key) => !isSame(updates[key], current[key]))
+    if (!changed) return null
+    // Only a move to watching counts as activity for reminders
+    return decision.watchNow ? updates : { ...updates, lastActivityAt: current.lastActivityAt ?? current.updatedAt }
+  })
+  // Saved together with the status first, so a browser closed here cannot alert the same episode twice
+  if (!saved || !notice) return false
+  await sendNotice(saved, notice, buildReleaseNotificationId(show.id), toast)
+  return toast
 }
 
 const runReleaseCheck = async (): Promise<void> => {
@@ -165,40 +143,20 @@ const runReleaseCheck = async (): Promise<void> => {
 
   const now = Date.now()
   const all = await getAllMedia()
-  const pending: PendingRelease[] = []
-  const checked = all.filter(isReleaseCheckShow)
+  const checked = all.filter(isReleaseCheckShow).sort((a, b) => a.id.localeCompare(b.id))
   let failed = 0
+  let sent = releasesSentToday(all, now)
   // One AniList request for up to 50 entries and one ARM request for up to 100, instead of one per anime
   await prefetchAnime(checked.flatMap((show) => show.anilistIds ?? []))
   for (const show of checked) {
     try {
-      const found = await processShowRelease(show)
-      if (found) pending.push(found)
+      if (await processShowRelease(show, sent < RELEASES_PER_DAY, now)) sent++
     } catch (err) {
       failed++
       console.error(`[Nyatching] Error processing show "${show.title}":`, err)
     }
   }
 
-  const toasts = new Set(
-    pickReleases(
-      pending.map((item) => item.show),
-      releasesSentToday(all, now)
-    ).map((show) => show.id)
-  )
-  for (const item of pending) {
-    const toast = toasts.has(item.show.id)
-    // Past the daily limit a next up show is still next up, so a later check alerts it.
-    // A waiting show has moved to watching and is not checked again, so it is logged now.
-    if (!toast && item.show.status === 'next') continue
-    await sendNotice(item.show, item.notice, buildReleaseNotificationId(item.show.id), toast)
-    await updateMedia({
-      id: item.show.id,
-      lastNotifiedSeason: item.lastNotifiedSeason,
-      lastNotifiedEpisode: item.lastNotifiedEpisode,
-      ...(toast ? { lastReleaseNotifiedAt: now } : {}),
-    })
-  }
   await saveSettings({
     lastReleaseCheckAt: lastCheckAfter(checked.length, failed, intervalHours, now),
   })
@@ -214,7 +172,7 @@ export const checkShowReleases = (): Promise<void> => {
   return checking
 }
 
-export const checkReminders = async (): Promise<void> => {
+const runReminderCheck = async (): Promise<void> => {
   const intervalHours = (await getSettings()).reminderIntervalHours ?? -1
   if (intervalHours <= 0) return
 
@@ -222,27 +180,23 @@ export const checkReminders = async (): Promise<void> => {
   const all = await getAllMedia()
   const due = all.filter((item) => isReminderDue(item, intervalHours, now))
   for (const item of pickReminders(due, remindersSentToday(all, now))) {
-    const notice = buildReminderNotice(item)
-    await addNotificationLog({
-      showId: notice.showId,
-      title: notice.logTitle,
-      message: notice.logMessage,
-      posterPath: notice.posterPath,
-      watchingUrl: notice.watchingUrl,
-    })
-    const shown = await createOsNotification({
-      id: buildReleaseNotificationId(notice.showId),
-      title: notice.title,
-      message: notice.message,
-    })
-    if (!shown) {
-      console.error('[Nyatching List] OS notification was not shown for', item.title)
-    }
-    await updateMedia({
-      id: item.id,
-      lastRemindedAt: now,
-      lastActivityAt: item.lastActivityAt ?? item.updatedAt,
-    })
+    // Deleted or updated since the list was read: nothing to remind about
+    const saved = await editMedia(item.id, (current) =>
+      isReminderDue(current, intervalHours, now)
+        ? { lastRemindedAt: now, lastActivityAt: current.lastActivityAt ?? current.updatedAt }
+        : null
+    )
+    if (saved) await sendNotice(saved, buildReminderNotice(saved), buildReleaseNotificationId(saved.id), true)
   }
   await saveSettings({ lastReminderCheckAt: now })
+}
+
+let reminding: Promise<void> | null = null
+
+/** Shared like the episode check: startup and the alarm can overlap. */
+export const checkReminders = (): Promise<void> => {
+  reminding ??= runReminderCheck().finally(() => {
+    reminding = null
+  })
+  return reminding
 }

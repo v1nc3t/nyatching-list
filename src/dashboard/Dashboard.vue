@@ -27,10 +27,9 @@ import SettingsModal from './Settings.vue'
 import DataModal from './DataModal.vue'
 import WatchLinkModal from './WatchLinkModal.vue'
 import DurationInput from './DurationInput.vue'
-import { getAiredEpisodeCountForSeason } from '../services/tmdb'
-import { linkAnimeShows, prefetchAnime } from '../services/anime'
+import { linkAnimeShows, repairAnimeShows } from '../services/anime'
 import {
-  loadShowInfo,
+  syncEpisodeCaps,
   stepSeason as handleSeasonChange,
   stepEpisode as handleEpisodeChange,
   changeStatus,
@@ -78,22 +77,6 @@ const loadMedia = async () => {
   mediaList.value = list
 }
 
-const syncReleasedEpisodeCaps = async () => {
-  const shows = mediaList.value.filter(isShow)
-  // One AniList request for the whole list: one per anime used up the rate limit the release check needs
-  await prefetchAnime(shows.flatMap((show) => show.anilistIds ?? []))
-  for (const show of shows) {
-    const info = await loadShowInfo(show)
-    if (!info) continue
-    const aired = getAiredEpisodeCountForSeason(info, show.currentSeason)
-    if (!aired) continue
-    const nextTotal = Math.max(aired, show.currentEpisode)
-    if (nextTotal !== show.totalEpisodes) {
-      await updateMedia({ id: show.id, totalEpisodes: nextTotal })
-    }
-  }
-}
-
 const loadNotifications = async () => {
   notificationLogs.value = await getNotificationLog()
 }
@@ -131,9 +114,9 @@ const releaseCard = (event: Event) => {
 onMounted(() => {
   // Anime link first, so caps come from anime seasons
   loadMedia().then(async () => {
-    await linkAnimeShows().catch(() => {})
+    await linkAnimeShows().then(repairAnimeShows).catch(() => {})
     mediaList.value = await getAllMedia()
-    await syncReleasedEpisodeCaps().catch(() => {})
+    await syncEpisodeCaps(mediaList.value.filter(isShow)).catch(() => {})
   })
   loadNotifications()
 

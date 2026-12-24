@@ -40,7 +40,7 @@ Not available on iOS. Firefox and Chrome on iPhone cannot run this add-on.
 - **Progress tracking:** Track season/episode for shows, and minutes watched for movies
 - **Search:** Find titles with autocomplete powered by [TMDB](https://www.themoviedb.org/)
 - **On this page:** Open the popup on any page (a Wikipedia article, a streaming or review site) and it suggests the titles it finds there, ready to add. The page is read only when you open the popup
-- **Anime seasons:** Anime use [AniList](https://anilist.co/) seasons, so each cour or sequel is its own season. New episodes and whether a show has ended still come from TMDB. Anime already in your list switch over on their own and keep their progress
+- **Anime seasons:** Anime use [AniList](https://anilist.co/) seasons, so each cour or sequel is its own season. New episodes and whether a show has ended still come from TMDB. Anime already in your list switch over on their own and keep their progress. An anime AniList has too few episodes for keeps its TMDB seasons
 - **IMDb quick add:** Open the extension on an IMDb title page to pre-fill the form
 - **IMDb import:** Load the ratings or watchlist CSV you export from IMDb, pick which titles to add, and set each status or one status for a whole group. Ratings split into movies, ended shows and ongoing shows (completed by default); a watchlist splits into movies and shows (next up by default). Titles already in your list are shown but left alone
 - **Dashboard:** Browse, filter, and manage your full list in a dedicated tab
@@ -65,7 +65,7 @@ If you are already on an IMDb title page, the form can fill itself in for you.
 
 ### Track progress
 
-- **Shows:** Update the current season and episode from the dashboard. Reaching the last aired episode moves the show to waiting while more is to come, or to completed once it has ended
+- **Shows:** Update the current season and episode from the dashboard. Reaching the last aired episode moves the show to waiting while more is to come, or to completed once it has ended. A season that has not started yet can be picked too: the show waits for its first episode
 - **Movies:** Update how many minutes you have watched
 - **Notify:** Turn reminders and new-episode alerts on or off
 
@@ -137,6 +137,7 @@ cp .env.example .env
 npm install
 npm run dev          # Chrome (HMR via Vite)
 npm run dev:firefox  # Firefox (build --watch)
+npm test             # also runs before every build, so a release stops when one fails
 ```
 
 ```bash

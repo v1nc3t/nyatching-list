@@ -21,8 +21,8 @@ function resolveActivityAt(
   updates: Record<string, unknown>,
   now: number
 ): number {
-  if (ACTIVITY_KEYS.some((key) => updates[key] !== undefined)) return now;
   if (typeof updates.lastActivityAt === 'number') return updates.lastActivityAt;
+  if (ACTIVITY_KEYS.some((key) => updates[key] !== undefined)) return now;
   return existing.lastActivityAt ?? existing.updatedAt;
 }
 
@@ -47,6 +47,13 @@ function generateFallbackId(title: string): string {
   return `manual-${cleanTitle}-${Date.now()}`;
 }
 
+/**
+ * Every write reads a whole list and stores it back, and the popup, dashboard and background
+ * can do so at once. One at a time, or the slower one erases what the other just added.
+ */
+const withLock = <T>(name: string, write: () => Promise<T>): Promise<T> =>
+  navigator.locks.request(name, write) as Promise<T>;
+
 async function setStorageData(data: Record<string, unknown>): Promise<void> {
   if (!isStorageAvailable()) return;
   try {
@@ -69,7 +76,10 @@ export const getSettings = async (): Promise<AppSettings> => {
   return { ...DEFAULT_SETTINGS, ...rest } as AppSettings;
 };
 
-export const saveSettings = async (settings: Partial<AppSettings>): Promise<AppSettings> => {
+export const saveSettings = (settings: Partial<AppSettings>): Promise<AppSettings> =>
+  withLock(SETTINGS_STORAGE_KEY, () => writeSettings(settings));
+
+async function writeSettings(settings: Partial<AppSettings>): Promise<AppSettings> {
   const current = await getSettings();
   const updated: AppSettings = {
     newSeasonCheckIntervalHours:
@@ -80,7 +90,7 @@ export const saveSettings = async (settings: Partial<AppSettings>): Promise<AppS
   };
   await setStorageData({ [SETTINGS_STORAGE_KEY]: updated });
   return updated;
-};
+}
 
 // ==========================================
 // READ MEDIA OPERATIONS
@@ -97,14 +107,7 @@ export async function getMediaById(id: string): Promise<TrackedMedia | undefined
   return media.find((item) => item.id === id);
 }
 
-/**
- * Every write reads the whole list and stores it back, and the popup, dashboard and background
- * can do so at once. One at a time, or the slower one erases what the other just added.
- */
-const withMediaLock = <T>(write: () => Promise<T>): Promise<T> =>
-  navigator.locks.request('nyatching_media', write) as Promise<T>;
-
-export const saveMedia = (item: TrackedMedia): Promise<void> => withMediaLock(() => putMedia(item));
+const withMediaLock = <T>(write: () => Promise<T>): Promise<T> => withLock('nyatching_media', write);
 
 /** Call only while holding the media lock. */
 async function putMedia(item: TrackedMedia): Promise<void> {
@@ -132,7 +135,7 @@ async function putMedia(item: TrackedMedia): Promise<void> {
 // ==========================================
 
 export type AddMediaInput =
-  | ({ mediaType: 'show'; currentSeason: number; currentEpisode: number; totalSeasons?: number; totalEpisodes?: number; anilistIds?: number[]; malId?: number; animeChecked?: boolean } & BaseAddInput)
+  | ({ mediaType: 'show'; currentSeason: number; currentEpisode: number; totalSeasons?: number; totalEpisodes?: number; anilistIds?: number[]; malId?: number; animeChecked?: boolean; awaitingRelease?: boolean } & BaseAddInput)
   | ({ mediaType: 'movie'; currentMinutes: number; runtimeMinutes?: number; releaseYear?: number } & BaseAddInput);
 
 interface BaseAddInput {
@@ -211,6 +214,7 @@ async function insertMedia(input: AddMediaInput): Promise<TrackedMedia> {
       anilistIds: input.anilistIds,
       malId: input.malId,
       animeChecked: input.animeChecked,
+      awaitingRelease: input.awaitingRelease,
       notify: true,
     };
   } else {
@@ -234,6 +238,20 @@ export type UpdateMediaInput = { id: string } & (
 
 export const updateMedia = (input: UpdateMediaInput): Promise<TrackedMedia> =>
   withMediaLock(() => patchMedia(input));
+
+/**
+ * Works out updates from the stored item with nothing able to change it in between.
+ * Resolves to null when the item is gone or `edit` returns null.
+ */
+export const editMedia = (
+  id: string,
+  edit: (current: TrackedMedia) => Partial<Show> | Partial<Movie> | null
+): Promise<TrackedMedia | null> =>
+  withMediaLock(async () => {
+    const current = await getMediaById(id);
+    const updates = current && edit(current);
+    return updates ? patchMedia({ ...updates, id } as UpdateMediaInput) : null;
+  });
 
 async function patchMedia(input: UpdateMediaInput): Promise<TrackedMedia> {
   const { id, ...updates } = input;
@@ -272,8 +290,13 @@ async function patchMedia(input: UpdateMediaInput): Promise<TrackedMedia> {
       }
     }
 
+    // "Nothing out yet" was about the old position. Leaving next up keeps it: that starts at episode 1.
+    const moved = season !== existingItem.currentSeason || episode !== existingItem.currentEpisode;
+    const started = existingItem.status === 'next' && nextStatus !== 'next';
+
     const updatedShow: Show = {
       ...existingItem,
+      ...(moved && !started ? { awaitingRelease: undefined } : {}),
       ...showUpdates,
       currentSeason: season,
       currentEpisode: episode,
@@ -468,6 +491,15 @@ function withDefaults(item: ImportedMedia): TrackedMedia {
 const mediaKey = (m: Pick<TrackedMedia, 'id' | 'mediaType' | 'tmdbId'>): string =>
   m.tmdbId ? `${m.mediaType}:${m.tmdbId}` : m.id;
 
+/** The file's fields win. Progress and the seasons it counts in only make sense together. */
+function mergeItem(saved: TrackedMedia, item: ImportedMedia): TrackedMedia {
+  const merged = { ...saved, ...item } as TrackedMedia;
+  if (!isShow(saved) || !isShow(merged) || item.tmdbId === undefined) return merged;
+  const file = item as Partial<Show>;
+  const from = file.currentSeason === undefined ? saved : file;
+  return { ...merged, anilistIds: from.anilistIds, malId: from.malId, animeChecked: from.animeChecked };
+}
+
 /** Never removes titles; when a title is in both, the newer copy wins field by field (fields missing from the file keep their value). */
 export const mergeMedia = (items: unknown[]): Promise<NonNullable<ImportResult['media']>> =>
   withMediaLock(() => mergeIntoList(items));
@@ -493,7 +525,7 @@ async function mergeIntoList(items: unknown[]): Promise<NonNullable<ImportResult
       list.push(withDefaults(item));
       added++;
     } else if (item.updatedAt > list[i].updatedAt) {
-      list[i] = { ...list[i], ...item } as TrackedMedia;
+      list[i] = mergeItem(list[i], item);
       updated++;
     }
   }
@@ -519,7 +551,10 @@ function isValidNotification(item: unknown): item is NotificationItem {
 }
 
 /** Adds entries not already in the log, newest first. */
-async function mergeNotifications(items: unknown[]): Promise<number> {
+const mergeNotifications = (items: unknown[]): Promise<number> =>
+  withLock(NOTIFICATIONS_STORAGE_KEY, () => mergeIntoLog(items));
+
+async function mergeIntoLog(items: unknown[]): Promise<number> {
   const current = await getNotificationLog();
   const ids = new Set(current.map((n) => n.id));
   const added: NotificationItem[] = [];
@@ -593,7 +628,11 @@ export async function getNotificationLog(): Promise<NotificationItem[]> {
   return (data[NOTIFICATIONS_STORAGE_KEY] as NotificationItem[]) ?? [];
 }
 
-export async function addNotificationLog(
+export const addNotificationLog = (
+  item: Omit<NotificationItem, 'id' | 'timestamp' | 'read'>
+): Promise<NotificationItem[]> => withLock(NOTIFICATIONS_STORAGE_KEY, () => appendToLog(item));
+
+async function appendToLog(
   item: Omit<NotificationItem, 'id' | 'timestamp' | 'read'>
 ): Promise<NotificationItem[]> {
   const current = await getNotificationLog();
@@ -609,16 +648,16 @@ export async function addNotificationLog(
   return updated;
 }
 
-export async function deleteNotificationLogItem(id: string): Promise<NotificationItem[]> {
-  const current = await getNotificationLog();
-  const updated = current.filter((n) => n.id !== id);
-  await setStorageData({ [NOTIFICATIONS_STORAGE_KEY]: updated });
-  return updated;
-}
+export const deleteNotificationLogItem = (id: string): Promise<NotificationItem[]> =>
+  withLock(NOTIFICATIONS_STORAGE_KEY, async () => {
+    const updated = (await getNotificationLog()).filter((n) => n.id !== id);
+    await setStorageData({ [NOTIFICATIONS_STORAGE_KEY]: updated });
+    return updated;
+  });
 
 export async function clearAllNotificationLogs(): Promise<void> {
   if (!isStorageAvailable()) return;
-  await browser.storage.local.remove(NOTIFICATIONS_STORAGE_KEY);
+  await withLock(NOTIFICATIONS_STORAGE_KEY, () => browser.storage.local.remove(NOTIFICATIONS_STORAGE_KEY));
 }
 
 // ==========================================

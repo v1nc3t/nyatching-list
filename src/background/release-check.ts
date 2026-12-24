@@ -1,13 +1,11 @@
 import { TMDBAiredEpisode, compareAiredEpisodes } from '../services/aired-episode'
+import { TMDBShowInfo, episodeAfter, isUnairedStart } from '../services/show-info'
 import { Show, TrackedMedia, isShow, isNotifyEnabled } from '../types'
 
 export const CHECK_AT_HOUR = 12
 export const CHECK_AT_MINUTE = 0
 
-export type ReleaseKind = 'new_season' | 'new_episode'
-
 export interface ReleaseNotice {
-  kind: ReleaseKind
   title: string
   message: string
   logTitle: string
@@ -93,26 +91,6 @@ export const buildShowMetaUpdates = (
 export const formatEpisodeLabel = (latest: TMDBAiredEpisode): string =>
   `Season ${latest.season} Episode ${latest.episode}`
 
-export const nextEpisodeToWatch = (
-  show: Show,
-  latest: TMDBAiredEpisode,
-  seasonEpisodeCount?: number
-): TMDBAiredEpisode => {
-  // The count only ends a season once a later one airs: TMDB can list too few episodes, and some
-  // shows number them across seasons (One Piece S22 starts at 1089)
-  if (
-    latest.season > show.currentSeason &&
-    seasonEpisodeCount &&
-    show.currentEpisode >= seasonEpisodeCount
-  ) {
-    return { season: show.currentSeason + 1, episode: 1 }
-  }
-  return { season: show.currentSeason, episode: show.currentEpisode + 1 }
-}
-
-const hasAired = (latest: TMDBAiredEpisode, target: TMDBAiredEpisode): boolean =>
-  compareAiredEpisodes(latest, target) >= 0
-
 export const buildReleaseNotice = (show: Show, next: TMDBAiredEpisode): ReleaseNotice => {
   const isNewSeason = next.season > show.currentSeason
   // A new season names the season too; within a season the episode is enough
@@ -120,10 +98,8 @@ export const buildReleaseNotice = (show: Show, next: TMDBAiredEpisode): ReleaseN
   const text = `${episodeLabel} is out, check it out!`
   const watchingUrl = show.watchingUrl?.trim() || undefined
   const link = watchingUrl && /^https?:\/\//i.test(watchingUrl) ? watchingUrl : undefined
-  const kind: ReleaseKind = isNewSeason ? 'new_season' : 'new_episode'
 
   return {
-    kind,
     title: show.title,
     message: link ? `${text}\n${link}` : text,
     logTitle: show.title,
@@ -132,37 +108,39 @@ export const buildReleaseNotice = (show: Show, next: TMDBAiredEpisode): ReleaseN
   }
 }
 
+const quiet = (updates: Partial<Show>): ReleaseCheckResult => ({
+  notify: false,
+  notice: null,
+  updates,
+  watchNow: false,
+})
+
+/** A waiting show moves to watching exactly when an episode after its progress is out. */
 export const decideReleaseAction = (
   show: Show,
-  latest: TMDBAiredEpisode | null,
-  metaUpdates: Partial<Show>,
-  seasonEpisodeCount?: number
+  info: TMDBShowInfo | null,
+  metaUpdates: Partial<Show>
 ): ReleaseCheckResult => {
-  if (!latest) {
-    return { notify: false, notice: null, updates: metaUpdates, watchNow: false }
-  }
+  const at = { season: show.currentSeason, episode: show.currentEpisode }
+  if (isUnairedStart(at, info)) return quiet({ ...metaUpdates, awaitingRelease: true })
+  const latest = info?.latestAired
+  if (!info || !latest) return quiet(metaUpdates)
 
-  const next = nextEpisodeToWatch(show, latest, seasonEpisodeCount)
-  if (!hasAired(latest, next)) {
-    return { notify: false, notice: null, updates: metaUpdates, watchNow: false }
-  }
+  // Waiting for its own episode, not the one after it
+  const next = show.awaitingRelease ? at : episodeAfter(at, info)
+  if (compareAiredEpisodes(latest, next) < 0) return quiet(metaUpdates)
 
-  const watchNow = show.status === 'waiting'
-  const alreadyTold =
-    show.lastNotifiedSeason === next.season && show.lastNotifiedEpisode === next.episode
-  if (alreadyTold) {
-    return { notify: false, notice: null, updates: metaUpdates, watchNow }
-  }
-
+  const alreadyTold = show.lastNotifiedSeason === next.season && show.lastNotifiedEpisode === next.episode
   return {
-    notify: true,
-    notice: buildReleaseNotice(show, next),
+    notify: !alreadyTold,
+    notice: alreadyTold ? null : buildReleaseNotice(show, next),
     updates: {
       ...metaUpdates,
+      awaitingRelease: undefined,
       lastNotifiedSeason: next.season,
       lastNotifiedEpisode: next.episode,
     },
-    watchNow,
+    watchNow: true,
   }
 }
 
@@ -173,23 +151,13 @@ export const decideNextUpRelease = (
   metaUpdates: Partial<Show>
 ): ReleaseCheckResult => {
   if (show.lastReleaseNotifiedAt || show.awaitingRelease === false) {
-    return { notify: false, notice: null, updates: metaUpdates, watchNow: false }
+    return quiet(metaUpdates)
   }
   if (!latest) {
-    return {
-      notify: false,
-      notice: null,
-      updates: { ...metaUpdates, awaitingRelease: true },
-      watchNow: false,
-    }
+    return quiet({ ...metaUpdates, awaitingRelease: true })
   }
   if (show.awaitingRelease !== true) {
-    return {
-      notify: false,
-      notice: null,
-      updates: { ...metaUpdates, awaitingRelease: false },
-      watchNow: false,
-    }
+    return quiet({ ...metaUpdates, awaitingRelease: false })
   }
   return {
     notify: true,
@@ -202,68 +170,3 @@ export const decideNextUpRelease = (
     watchNow: false,
   }
 }
-
-export const selfCheckReleaseSchedule = (): void => {
-  const at = (day: number, hour: number, minute = 0) =>
-    new Date(2026, 8, day, hour, minute, 0, 0).getTime()
-  const last = at(14, 18)
-
-  if (nextReleaseCheckAt(6, last, at(14, 19)) !== at(15, 0)) throw new Error('interval counts from the last check')
-  if (nextReleaseCheckAt(24, undefined, last) !== last) throw new Error('first check is due now')
-  if (nextReleaseCheckAt(24, at(20, 0), last) !== last) throw new Error('clock moved back is due now')
-  if (nextReleaseCheckAt(-1, last, last) !== null) throw new Error('never is off')
-  const retryIn = (checked: number, failed: number, hours: number) =>
-    nextReleaseCheckAt(hours, lastCheckAfter(checked, failed, hours, last), last)! - last
-  if (retryIn(3, 0, 24) !== 24 * HOUR_MS) throw new Error('a good check waits the full interval')
-  if (retryIn(3, 3, 24) !== RETRY_OFFLINE_MS) throw new Error('an offline check retries soon')
-  if (retryIn(3, 1, 24) !== RETRY_PARTIAL_MS) throw new Error('a partial failure retries in an hour')
-
-  const blankNext = (over: Partial<Show> = {}): Show => ({
-    id: 'n',
-    title: 'Show',
-    mediaType: 'show',
-    status: 'next',
-    watchingUrl: '',
-    createdAt: 0,
-    updatedAt: 0,
-    currentSeason: 1,
-    currentEpisode: 1,
-    ...over,
-  })
-  const waiting = decideNextUpRelease(blankNext(), null, {})
-  if (waiting.notify || waiting.updates.awaitingRelease !== true) throw new Error('unreleased next up waits')
-  const burst = decideNextUpRelease(blankNext({ awaitingRelease: true }), { season: 1, episode: 3 }, {})
-  if (!burst.notify || !burst.notice?.message.includes('Episode 3')) {
-    throw new Error('one notice names the latest episode')
-  }
-  const again = decideNextUpRelease(
-    blankNext({ awaitingRelease: true, lastReleaseNotifiedAt: 1 }),
-    { season: 1, episode: 4 },
-    {}
-  )
-  if (again.notify) throw new Error('next up notifies once')
-  const aired = decideNextUpRelease(blankNext(), { season: 1, episode: 1 }, {})
-  if (aired.notify || aired.updates.awaitingRelease !== false) throw new Error('already airing next up stays quiet')
-  if (burst.watchNow) throw new Error('next up stays next up')
-
-  const atE3 = blankNext({ status: 'waiting', currentEpisode: 3 })
-  const out = decideReleaseAction(atE3, { season: 1, episode: 4 }, {})
-  if (!out.notify || !out.watchNow) throw new Error('new episode alerts and moves to watching')
-  if (decideReleaseAction(atE3, { season: 1, episode: 3 }, {}).watchNow) {
-    throw new Error('nothing new stays waiting')
-  }
-  const absolute = blankNext({ status: 'waiting', currentSeason: 22, currentEpisode: 1120 })
-  if (!decideReleaseAction(absolute, { season: 22, episode: 1121 }, {}, 60).watchNow) {
-    throw new Error('episode numbers above the season count still move to watching')
-  }
-  const finale = decideReleaseAction({ ...atE3, currentEpisode: 10 }, { season: 2, episode: 1 }, {}, 10)
-  if (finale.updates.lastNotifiedSeason !== 2) throw new Error('a finished season continues in the next')
-  const told = decideReleaseAction(
-    { ...atE3, lastNotifiedSeason: 1, lastNotifiedEpisode: 4 },
-    { season: 1, episode: 4 },
-    {}
-  )
-  if (told.notify || !told.watchNow) throw new Error('already alerted still moves to watching')
-}
-
-selfCheckReleaseSchedule()

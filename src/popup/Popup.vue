@@ -18,15 +18,14 @@ import { persistRefs, oneOf, isString } from '../utils/persisted'
 import {
   searchTMDB,
   getTMDBDetails,
+  getTMDBShowInfo,
   fetchTmdbByImdbId,
-  parseTMDBShowInfo,
-  getAiredEpisodeCountForSeason,
-  statusAfterShowProgress,
   completedProgressFromShowInfo,
   TMDBSuggestion,
   TMDBShowInfo,
 } from '../services/tmdb'
-import { stepSeason, stepEpisode, stepMinutes, changeStatus } from '../services/progress'
+import { firstEpisodeOf, isUnairedStart, lastAiredIn, statusAfterShowProgress } from '../services/show-info'
+import { stepSeason, stepEpisode, stepMinutes, changeStatus, syncEpisodeCaps } from '../services/progress'
 import { findAnimeByTmdbId, type AnimeLink } from '../services/anime'
 import { suggestFromActiveTab } from '../services/page-scan'
 import StatusSelect from '../dashboard/StatusSelect.vue'
@@ -209,8 +208,12 @@ const applyShowProgressFromTmdb = () => {
     formSeason.value = 1
     formEpisode.value = 1
   }
-  const seasonOneAired = getAiredEpisodeCountForSeason(info, 1)
+  const seasonOneAired = lastAiredIn(info, 1)
   formTotalEpisodes.value = seasonOneAired ? seasonOneAired.toString() : ''
+  // Only waiting shows are checked, so one with nothing more out yet starts there
+  if (formStatus.value !== 'watching') return
+  const at = { season: 1, episode: 1, nextSeason: 1, nextEpisode: 1 }
+  if (statusAfterShowProgress({ status: 'watching', ...at, info }) === 'waiting') formStatus.value = 'waiting'
 }
 
 // Clamp season against total seasons and sync episode count for the selected season
@@ -241,7 +244,9 @@ watch(formSeason, (newSeason) => {
 
   const info = tmdbShowInfo.value
   if (info) {
-    const airedCount = getAiredEpisodeCountForSeason(info, newSeason)
+    const airedCount = lastAiredIn(info, newSeason)
+    const first = firstEpisodeOf(info.seasons, newSeason)
+    if (formEpisode.value < first) formEpisode.value = first
     formTotalEpisodes.value = airedCount ? airedCount.toString() : ''
     if (airedCount && formEpisode.value > airedCount) {
       formEpisode.value = airedCount
@@ -399,15 +404,23 @@ const selectSuggestion = async (item: TMDBSuggestion) => {
     formReleaseYear.value = item.year.toString()
   }
 
+  // Never keep the last pick's seasons: a slow or failed lookup would save them on this title
+  tmdbShowInfo.value = null
+  selectedAnime.value = undefined
+  const isStale = () => selectedTmdbId.value !== item.id || selectedTmdbMediaType.value !== item.mediaType
+
   if (item.mediaType === 'show') {
-    const [details, anime] = await Promise.all([getTMDBDetails(item.id, 'show'), findAnimeByTmdbId(item.id)])
+    const [info, anime] = await Promise.all([
+      getTMDBShowInfo(item.id).catch(() => null),
+      findAnimeByTmdbId(item.id),
+    ])
+    if (isStale()) return
     selectedAnime.value = anime
-    tmdbShowInfo.value = anime?.info ?? parseTMDBShowInfo(details)
+    tmdbShowInfo.value = anime?.info ?? info
     applyShowProgressFromTmdb()
   } else {
-    tmdbShowInfo.value = null
-    selectedAnime.value = undefined
-    const details = await getTMDBDetails(item.id, 'movie')
+    const details = await getTMDBDetails(item.id, 'movie').catch(() => null)
+    if (isStale()) return
     formRuntimeMinutes.value = details?.runtime ? details.runtime.toString() : ''
     applyLatestProgress()
   }
@@ -530,7 +543,15 @@ onMounted(() => {
     ['nyatching_popup_query', quickQuery, isString],
     ['nyatching_popup_tab', popupTab, oneOf(['recent', 'notifications'])],
   ])
-  Promise.all([getAllMedia(), restoreState]).then(([list]) => setMedia(list))
+  Promise.all([getAllMedia(), restoreState]).then(([list]) => {
+    setMedia(list)
+    // The + button stops at the last known episode; more may be out since that was saved
+    const stopped = list.filter(
+      (item): item is Show =>
+        isShow(item) && item.status === 'watching' && !!item.totalEpisodes && item.currentEpisode >= item.totalEpisodes
+    )
+    if (stopped.length) syncEpisodeCaps(stopped).catch(() => {})
+  })
   detectImdbActiveTab()
   suggestFromActiveTab().then((list) => (pageSuggestions.value = list))
   watchNotifications()
@@ -701,6 +722,10 @@ const handleAddMediaSubmit = async () => {
       ...(selectedAnime.value
         ? { anilistIds: selectedAnime.value.anilistIds, malId: selectedAnime.value.malId }
         : { animeChecked: selectedAnime.value === null || undefined }),
+      awaitingRelease:
+        (formStatus.value === 'waiting' &&
+          isUnairedStart({ season: formSeason.value, episode: formEpisode.value }, tmdbShowInfo.value)) ||
+        undefined,
       ...(formTotalSeasons.value !== '' && !isNaN(totalSeasonsNum)
         ? { totalSeasons: totalSeasonsNum }
         : {}),

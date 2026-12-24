@@ -152,7 +152,9 @@ const selectInterval = (key: SettingKey, val: number) => {
 const handleSave = async () => {
   isSaving.value = true
   try {
-    const saved = await saveSettings({ ...settings.value })
+    // Only what this page edits: a check may have run since it opened
+    const { newSeasonCheckIntervalHours, reminderIntervalHours } = settings.value
+    const saved = await saveSettings({ newSeasonCheckIntervalHours, reminderIntervalHours })
     await notifySettingsUpdated(saved)
     emit('close')
   } catch (error) {

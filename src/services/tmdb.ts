@@ -1,19 +1,8 @@
-import type { TMDBAiredEpisode, TMDBEpisodeRef } from './aired-episode'
-import {
-  airedEpisodeCountForSeason,
-  compareAiredEpisodes,
-  getLatestAiredEpisode,
-  getLatestAiredFromEpisodeList,
-} from './aired-episode'
-import type { MediaStatus } from '../types'
+import type { TMDBEpisodeRef } from './aired-episode'
+import { compareAiredEpisodes, getLatestAiredEpisode, getLatestAiredFromEpisodeList } from './aired-episode'
+import { lastAiredIn, type TMDBSeasonInfo, type TMDBShowInfo } from './show-info'
 
-export type { TMDBEpisodeRef, TMDBAiredEpisode } from './aired-episode'
-export {
-  getLatestAiredEpisode,
-  compareAiredEpisodes,
-  isAiredAheadOfProgress,
-  airedEpisodeCountForSeason,
-} from './aired-episode'
+export type { TMDBSeasonInfo, TMDBShowInfo } from './show-info'
 
 const TMDB_READ_TOKEN = import.meta.env.VITE_TMDB_READ_TOKEN
 const TMDB_BASE_URL = 'https://api.themoviedb.org/3'
@@ -25,20 +14,6 @@ export interface TMDBSuggestion {
   title: string
   year?: number
   posterPath?: string
-}
-
-export interface TMDBSeasonInfo {
-  seasonNumber: number
-  episodeCount: number
-}
-
-export interface TMDBShowInfo {
-  totalSeasons: number
-  seasons: TMDBSeasonInfo[]
-  lastSeason: TMDBSeasonInfo
-  latestAired: TMDBAiredEpisode | null
-  /** TMDB Ended or Canceled. False when the status is missing. */
-  ended: boolean
 }
 
 export interface TMDBExternalFindResult {
@@ -75,6 +50,9 @@ const defaultHeaders = {
   Authorization: `Bearer ${TMDB_READ_TOKEN}`,
   'Content-Type': 'application/json'
 }
+
+/** A request that never answers would hold up every later episode check. */
+export const REQUEST_TIMEOUT_MS = 20_000
 
 /**
  * Live multi-search for title auto-complete in manual add
@@ -126,8 +104,11 @@ export async function getTMDBDetails(
   const res = await fetch(`${TMDB_BASE_URL}${endpoint}`, {
     headers: defaultHeaders,
     cache: 'no-cache',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 
+  // TMDB removed the title: nothing is known about it, and asking again soon does not help
+  if (res.status === 404) return {}
   if (!res.ok) return null
   return res.json()
 }
@@ -139,6 +120,7 @@ export const getTMDBSeasonEpisodes = async (
   const res = await fetch(`${TMDB_BASE_URL}/tv/${tvId}/season/${seasonNumber}`, {
     headers: defaultHeaders,
     cache: 'no-cache',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 
   if (!res.ok) return null
@@ -151,25 +133,6 @@ export const getTMDBSeasonEpisodes = async (
     episode_number: ep.episode_number,
     season_number: typeof ep.season_number === 'number' ? ep.season_number : seasonNumber,
   }))
-}
-
-/** Latest aired episode. Also reads that season's episode list, which TMDB updates before last_episode_to_air. */
-export const getTMDBLatestAired = async (
-  tvId: number,
-  details: TMDBTvDetails | null,
-  fallbackSeason: number
-): Promise<TMDBAiredEpisode | null> => {
-  const latest = getLatestAiredEpisode(details)
-  const seasonNumber = latest?.season ?? fallbackSeason
-  if (!seasonNumber) return latest
-
-  const episodes = await getTMDBSeasonEpisodes(tvId, seasonNumber)
-  if (!episodes) return latest
-  const fromSeason = getLatestAiredFromEpisodeList(episodes)
-  if (fromSeason && (!latest || compareAiredEpisodes(fromSeason, latest) > 0)) {
-    return fromSeason
-  }
-  return latest
 }
 
 export const parseTMDBShowInfo = (details: TMDBTvDetails | null): TMDBShowInfo | null => {
@@ -214,60 +177,39 @@ export const parseTMDBShowInfo = (details: TMDBTvDetails | null): TMDBShowInfo |
   }
 }
 
-/** Status after a season or episode step. Caught up on an unfinished show waits. */
-export const statusAfterShowProgress = (input: {
-  status: MediaStatus
-  season: number
-  episode: number
-  nextSeason: number
-  nextEpisode: number
-  info: TMDBShowInfo | null
-}): MediaStatus => {
-  const { status, season, episode, nextSeason, nextEpisode, info } = input
-  if (status === 'dropped') return status
-
-  const latest = info?.latestAired
-  const atLastAired = Boolean(latest && latest.season === nextSeason && nextEpisode >= latest.episode)
-  if (atLastAired && info && latest) {
-    const seasonsToCome = info.totalSeasons > latest.season
-    if (!info.ended || seasonsToCome) return 'waiting'
-    return 'completed'
-  }
-
-  const moved = nextSeason !== season || nextEpisode !== episode
-  if (moved && (status === 'waiting' || status === 'completed' || status === 'next')) return 'watching'
-  return status
-}
-
-export const getTMDBShowInfo = async (id: number): Promise<TMDBShowInfo | null> => {
-  const details = await getTMDBDetails(id, 'show')
+/** Reads the airing season's episode list, which TMDB updates before last_episode_to_air. */
+export const completeShowInfo = async (id: number, details: TMDBTvDetails | null): Promise<TMDBShowInfo | null> => {
   const info = parseTMDBShowInfo(details)
-  // Same source as the release check, so both agree on the last episode
-  return info && { ...info, latestAired: await getTMDBLatestAired(id, details, 1) }
+  if (!info) return null
+  const episodes = await getTMDBSeasonEpisodes(id, info.latestAired?.season ?? 1)
+  return episodes ? withEpisodeList(info, episodes) : info
 }
 
-export const getEpisodeCountForSeason = (
-  info: TMDBShowInfo,
-  seasonNumber: number
-): number | undefined => {
-  return info.seasons.find((s) => s.seasonNumber === seasonNumber)?.episodeCount
+export const withEpisodeList = (info: TMDBShowInfo, episodes: TMDBEpisodeRef[]): TMDBShowInfo => {
+  const listed = getLatestAiredFromEpisodeList(episodes)
+  const latestAired =
+    listed && (!info.latestAired || compareAiredEpisodes(listed, info.latestAired) > 0) ? listed : info.latestAired
+
+  // Numbered across seasons when the list starts right after every earlier season's episodes
+  const first = Math.min(...episodes.map((ep) => ep.episode_number ?? Infinity))
+  let before = 0
+  const numbered = info.seasons.map((s) => {
+    const season = { ...s, firstEpisode: before + 1 }
+    before += s.episodeCount
+    return season
+  })
+  const start = numbered.find((s) => s.seasonNumber === latestAired?.season)?.firstEpisode ?? 1
+  const acrossSeasons = first > 1 && start > 1 && Math.abs(first - start) <= 1
+  return { ...info, latestAired, seasons: acrossSeasons ? numbered : info.seasons }
 }
 
-export const getAiredEpisodeCountForSeason = (
-  info: TMDBShowInfo,
-  seasonNumber: number
-): number | undefined => {
-  return airedEpisodeCountForSeason(
-    info.latestAired,
-    seasonNumber,
-    getEpisodeCountForSeason(info, seasonNumber)
-  )
-}
+/** null when TMDB did not answer or has no such show. */
+export const getTMDBShowInfo = async (id: number): Promise<TMDBShowInfo | null> =>
+  completeShowInfo(id, await getTMDBDetails(id, 'show'))
 
 export const completedProgressFromShowInfo = (info: TMDBShowInfo): CompletedShowProgress => {
   if (info.latestAired) {
-    const aired =
-      getAiredEpisodeCountForSeason(info, info.latestAired.season) ?? info.latestAired.episode
+    const aired = lastAiredIn(info, info.latestAired.season) ?? info.latestAired.episode
     return {
       currentSeason: info.latestAired.season,
       currentEpisode: info.latestAired.episode,
@@ -284,20 +226,13 @@ export const completedProgressFromShowInfo = (info: TMDBShowInfo): CompletedShow
   }
 }
 
-export const resolveCompletedShowProgress = async (
-  tmdbId: number | undefined,
-  fallback: {
-    totalSeasons?: number
-    totalEpisodes?: number
-    currentSeason: number
-    currentEpisode: number
-  }
-): Promise<CompletedShowProgress | null> => {
-  if (tmdbId) {
-    const info = await getTMDBShowInfo(tmdbId)
-    if (info) return completedProgressFromShowInfo(info)
-  }
-
+/** Completed progress from what is saved, when TMDB has no answer. */
+export const savedCompletedProgress = (fallback: {
+  totalSeasons?: number
+  totalEpisodes?: number
+  currentSeason: number
+  currentEpisode: number
+}): CompletedShowProgress | null => {
   const season = fallback.totalSeasons && fallback.totalSeasons > 0
     ? fallback.totalSeasons
     : fallback.currentSeason
@@ -356,7 +291,7 @@ export const fetchTmdbByImdbId = async (
     if (data.tv_results && data.tv_results.length > 0) {
       const show = data.tv_results[0]
       const details = await getTMDBDetails(show.id, 'show')
-      const showInfo = parseTMDBShowInfo(details)
+      const showInfo = await completeShowInfo(show.id, details)
 
       return {
         title: show.name || show.original_name,
@@ -398,76 +333,3 @@ export const fetchTmdbByImdbId = async (
     return null
   }
 }
-
-const selfCheckShowProgressStatus = (): void => {
-  const ongoing: TMDBShowInfo = {
-    totalSeasons: 3,
-    seasons: [],
-    lastSeason: { seasonNumber: 2, episodeCount: 8 },
-    latestAired: { season: 2, episode: 8 },
-    ended: false,
-  }
-  const endedShow: TMDBShowInfo = { ...ongoing, totalSeasons: 2, ended: true }
-  const step = (over: Partial<Parameters<typeof statusAfterShowProgress>[0]> = {}) =>
-    statusAfterShowProgress({
-      status: 'watching',
-      season: 2,
-      episode: 7,
-      nextSeason: 2,
-      nextEpisode: 8,
-      info: ongoing,
-      ...over,
-    })
-
-  if (step({ status: 'waiting', season: 2, episode: 8, nextEpisode: 7 }) !== 'watching') {
-    throw new Error('backing up a waiting show returns to watching')
-  }
-  if (step({ status: 'waiting', season: 2, episode: 8, nextEpisode: 7, info: null }) !== 'watching') {
-    throw new Error('backing up a waiting show returns to watching without tmdb')
-  }
-  if (step() !== 'waiting') throw new Error('last aired episode of an ongoing show waits')
-  if (step({ info: endedShow }) !== 'completed') throw new Error('last aired episode of an ended show completes')
-  if (step({ nextEpisode: 9 }) !== 'waiting') throw new Error('past the last known episode waits')
-  if (step({ info: { ...endedShow, totalSeasons: 3 } }) !== 'waiting') {
-    throw new Error('later seasons stay waiting')
-  }
-  if (step({ status: 'completed', season: 2, episode: 8, nextEpisode: 7, info: endedShow }) !== 'watching') {
-    throw new Error('backing up a completed show returns to watching')
-  }
-  if (step({ status: 'next', episode: 0, nextEpisode: 1, info: null }) !== 'watching') {
-    throw new Error('leaving next up starts watching')
-  }
-  if (step({ status: 'dropped', season: 2, episode: 8, nextEpisode: 7 }) !== 'dropped') {
-    throw new Error('dropped stays dropped')
-  }
-  if (step({ nextEpisode: 7 }) !== 'watching') throw new Error('mid-season progress stays watching')
-  if (step({ status: 'waiting', season: 1, episode: 8, nextSeason: 2, nextEpisode: 1 }) !== 'watching') {
-    throw new Error('starting a later season leaves waiting')
-  }
-
-  const parsed = parseTMDBShowInfo({
-    status: 'Returning Series',
-    number_of_seasons: 3,
-    seasons: [{ season_number: 2, episode_count: 8 }],
-    last_episode_to_air: { season_number: 2, episode_number: 8 },
-  })
-  if (!parsed || parsed.ended || parsed.latestAired?.episode !== 8) {
-    throw new Error('returning series is not ended')
-  }
-  const endedParsed = parseTMDBShowInfo({
-    status: 'Ended',
-    number_of_seasons: 2,
-    seasons: [{ season_number: 2, episode_count: 8 }],
-    last_episode_to_air: { season_number: 2, episode_number: 8 },
-  })
-  if (!endedParsed?.ended) throw new Error('ended series is ended')
-  const stillAiring = parseTMDBShowInfo({
-    status: 'Ended',
-    number_of_seasons: 2,
-    last_episode_to_air: { season_number: 2, episode_number: 8 },
-    next_episode_to_air: { season_number: 2, episode_number: 9, air_date: '2999-01-01' },
-  })
-  if (stillAiring?.ended) throw new Error('a scheduled episode means not ended')
-}
-
-selfCheckShowProgressStatus()
