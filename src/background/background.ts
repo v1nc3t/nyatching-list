@@ -6,7 +6,7 @@ if (typeof self !== 'undefined' && typeof (self as any).__LIVE_RELOAD__ === 'und
 import browser from 'webextension-polyfill'
 import { getMediaById, getSettings } from '../storage'
 import { checkReminders, checkShowReleases, parseReleaseNotificationShowId } from './release-poll'
-import { linkAnimeShows } from '../services/anime'
+import { linkAnimeShows, repairAnimeShows } from '../services/anime'
 import {
   ALARM_NAME,
   isReleaseCheckDue,
@@ -21,17 +21,17 @@ const setupAlarm = async (): Promise<void> => {
   // Runs on update too: moves anime already in the list to AniList seasons
   try {
     await linkAnimeShows()
+    await repairAnimeShows()
   } catch (error) {
     console.error('[Nyatching Background] Anime link failed:', error)
   }
-  const settings = await getSettings()
   try {
     await checkShowReleases()
   } catch (error) {
     console.error('[Nyatching Background] Startup episode check failed:', error)
   }
   try {
-    if (isReminderCheckDue(settings)) {
+    if (isReminderCheckDue(await getSettings())) {
       console.log('[Nyatching Background] Missed reminder check; running now.')
       await checkReminders()
     }
@@ -86,15 +86,16 @@ browser.alarms
 browser.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== ALARM_NAME) return
   try {
-    const settings = await getSettings()
-    if (isReleaseCheckDue(settings)) {
+    // The alarm fires once. Set again before the check, in case the browser stops the background halfway
+    await scheduleReleaseCheckAlarm()
+    if (isReleaseCheckDue(await getSettings())) {
       try {
         await checkShowReleases()
       } catch (error) {
         console.error('[Nyatching Background] Scheduled episode check failed:', error)
       }
     }
-    if (isReminderCheckDue(settings)) {
+    if (isReminderCheckDue(await getSettings())) {
       try {
         await checkReminders()
       } catch (error) {

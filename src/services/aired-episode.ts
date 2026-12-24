@@ -33,28 +33,6 @@ export const compareAiredEpisodes = (a: TMDBAiredEpisode, b: TMDBAiredEpisode): 
   return a.episode - b.episode
 }
 
-export const isAiredAheadOfProgress = (
-  aired: TMDBAiredEpisode,
-  currentSeason: number,
-  currentEpisode: number
-): boolean => compareAiredEpisodes(aired, { season: currentSeason, episode: currentEpisode }) > 0
-
-/** Last released episode number in a season, for progress max. */
-export const airedEpisodeCountForSeason = (
-  latest: TMDBAiredEpisode | null,
-  seasonNumber: number,
-  seasonEpisodeCount?: number
-): number | undefined => {
-  if (!latest) return undefined
-  if (latest.season > seasonNumber) {
-    return seasonEpisodeCount && seasonEpisodeCount > 0 ? seasonEpisodeCount : undefined
-  }
-  if (latest.season === seasonNumber) {
-    return latest.episode
-  }
-  return undefined
-}
-
 /**
  * Latest episode that has actually aired, using last_episode_to_air and
  * next_episode_to_air when its air date is today or earlier. Skips specials.

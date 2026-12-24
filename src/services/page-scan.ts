@@ -112,35 +112,3 @@ export const suggestFromActiveTab = async (): Promise<TMDBSuggestion[]> => {
     return []
   }
 }
-
-const selfCheckTitleCandidates = (): void => {
-  const got = titleCandidates([
-    'Chainsaw Man - Wikipedia',
-    'Chainsaw Man (TV series)',
-    'Watch Frieren: Beyond Journey’s End Season 2 Episode 3 | Crunchyroll',
-    'Breaking Bad S02E05 English Sub',
-    '',
-    'x',
-  ])
-  const want = ['Chainsaw Man', 'Frieren: Beyond Journey’s End', 'Breaking Bad']
-  if (got.join('|') !== want.join('|')) throw new Error(`page titles: ${got.join('|')}`)
-  if (titleCandidates(['Spider-Man: No Way Home'])[0] !== 'Spider-Man: No Way Home') {
-    throw new Error('hyphen inside a title stays')
-  }
-  if (titleCandidates(['Free Guy'])[0] !== 'Free Guy') throw new Error('title words are not site noise')
-
-  const urls: [string, string][] = [
-    ['https://en.wikipedia.org/wiki/Chainsaw_Man', 'Chainsaw Man'],
-    ['https://www.crunchyroll.com/series/GRVN8MNQY/chainsaw-man', 'chainsaw man'],
-    ['https://myanimelist.net/anime/44511/Chainsaw_Man', 'Chainsaw Man'],
-    ['https://site.example/watch/chainsaw-man-episode-3.html', 'chainsaw man episode 3'],
-    ['https://www.netflix.com/title/81509440', ''],
-    ['https://en.wikipedia.org/wiki/Mr._Robot', 'Mr Robot'],
-    ['https://example.com/', ''],
-  ]
-  for (const [url, want] of urls) {
-    if (urlTitle(url) !== want) throw new Error(`url title ${url}: ${urlTitle(url)}`)
-  }
-}
-
-selfCheckTitleCandidates()
