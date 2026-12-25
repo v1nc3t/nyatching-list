@@ -22,7 +22,10 @@ if (!navigator.locks) {
 
 type Season = { count: number; first?: number }
 type TmdbShow = { seasons: Season[]; latest: TMDBAiredEpisode | null; ended?: boolean; status?: number }
-type Entry = { id: number; status?: string; episodes?: number | null; year?: number; sequel?: Entry }
+type Entry = {
+  id: number; status?: string; episodes?: number | null; year?: number; sequel?: Entry
+  format?: string; source?: { status: string; chapters?: number; format?: string }
+}
 let tmdb: Record<number, TmdbShow> = {}
 let arm: Record<number, { anilist: number; season: number }[]> = {}
 let anilist: Record<number, Entry> = {}
@@ -30,8 +33,14 @@ let online = true
 let onRequest = async (_url: string) => {}
 
 const node = (e: Entry): object => ({
-  id: e.id, format: 'TV', status: e.status ?? 'FINISHED', episodes: e.episodes ?? null, startDate: { year: e.year ?? 2020 },
-  relations: { edges: e.sequel ? [{ relationType: 'SEQUEL', node: node(e.sequel) }] : [] },
+  id: e.id, type: 'ANIME', format: e.format ?? 'TV', status: e.status ?? 'FINISHED', episodes: e.episodes ?? null,
+  duration: 24, startDate: { year: e.year ?? 2020 },
+  relations: {
+    edges: [
+      ...(e.sequel ? [{ relationType: 'SEQUEL', node: node(e.sequel) }] : []),
+      ...(e.source ? [{ relationType: 'SOURCE', node: { id: 9000 + e.id, type: 'MANGA', format: 'MANGA', ...e.source } }] : []),
+    ],
+  },
 })
 
 globalThis.fetch = (async (input: string, init?: RequestInit) => {
@@ -325,6 +334,35 @@ test('one title that cannot be looked up does not stop the rest from linking', a
   setList([show(9, { animeChecked: undefined }), show(1, { currentEpisode: 38, animeChecked: undefined })])
   await linkAnimeShows()
   assert.deepEqual((await saved()).map(at), ['1x1', '2x14'])
+})
+
+test('the final episode of an anime TMDB calls ended waits when more is announced or likely', async () => {
+  const year = new Date().getFullYear()
+  const running = { status: 'RELEASING' }
+  const film = (id: number, over: Partial<Entry> = {}): Entry => ({ id, format: 'MOVIE', episodes: 1, year, ...over })
+  // AniList lists only the direct sequel of an entry, so a film's own sequel is on the film's page
+  const cases: [string, Partial<Entry>, Entry[], Show['status']][] = [
+    ['nothing more', { year }, [], 'completed'],
+    ['a film is announced (Solo Leveling)', { year, sequel: film(1, { status: 'NOT_YET_RELEASED' }) }, [], 'waiting'],
+    ['the film is out and is the end', { year, sequel: film(2) }, [film(2)], 'completed'],
+    ['the film is out, the next one announced (Demon Slayer)', { year, sequel: film(3) },
+      [film(3, { sequel: film(4, { status: 'NOT_YET_RELEASED' }) })], 'waiting'],
+    ['much manga is left (Hell\'s Paradise)', { year, source: { status: 'FINISHED', chapters: 127 } }, [], 'waiting'],
+    ['the manga is covered (Fire Force)', { year, source: { status: 'FINISHED', chapters: 50 } }, [], 'completed'],
+    ['the manga still runs', { year, source: running }, [], 'waiting'],
+    ['the manga still runs, but nothing for years', { year: year - 5, source: running }, [], 'completed'],
+    ['a cancelled sequel', { year, sequel: film(5, { status: 'CANCELLED' }) }, [], 'completed'],
+  ]
+  cases.forEach(([, entry, films], i) => {
+    const id = 7000 + i
+    tmdb[id] = { seasons: [{ count: 12 }], latest: { season: 1, episode: 12 }, ended: true }
+    arm[id] = [{ anilist: id, season: 1 }]
+    anilist[id] = { id, episodes: 12, ...entry }
+    for (const f of films) anilist[f.id] = f
+  })
+  setList(cases.map((_, i) => show(7000 + i, { status: 'watching', currentEpisode: 11, anilistIds: [7000 + i] })))
+  for (const s of await saved()) await stepEpisode(s, 1)
+  assert.deepEqual((await saved()).map((s, i) => [cases[i][0], at(s), s.status]), cases.map((c) => [c[0], '1x12', c[3]]))
 })
 
 test('an import never mixes progress from one numbering with seasons of another', async () => {

@@ -11,6 +11,7 @@ import {
   toTmdbProgress,
   type AnimeSeason,
 } from './season-map'
+import { isStoryUnfinished } from './story'
 import { editMedia, getAllMedia } from '../storage'
 import { Show, isShow } from '../types'
 
@@ -18,6 +19,7 @@ import { Show, isShow } from '../types'
 // entry, so an anime's seasons are its TV/ONA entries in air order.
 // What has aired and whether the show ended still come from TMDB, moved onto those seasons:
 // AniList's airing data missed new episodes and called shows finished that TMDB still runs.
+// A show TMDB calls ended is only over when AniList has nothing more to come either.
 // ARM maps a TMDB id to those entries: https://arm.haglund.dev
 // Both send CORS headers, so no host_permissions: adding some would disable the extension on update until approved.
 
@@ -33,13 +35,21 @@ interface ArmEntry {
   'themoviedb-season'?: number | null
 }
 
+type FuzzyDate = { year?: number | null; month?: number | null; day?: number | null }
+
 interface AniListMedia {
   id: number
   idMal?: number | null
+  /** ANIME, or MANGA for manga and novels. */
+  type?: string | null
   format?: string | null
   status?: string | null
   episodes?: number | null
-  startDate?: { year?: number | null; month?: number | null; day?: number | null }
+  /** Minutes per episode. */
+  duration?: number | null
+  chapters?: number | null
+  startDate?: FuzzyDate
+  endDate?: FuzzyDate
   relations?: { edges: { relationType: string; node: AniListMedia }[] }
 }
 
@@ -53,9 +63,10 @@ export interface AnimeLink {
   tmdb: TMDBShowInfo
 }
 
-const FIELDS = 'id idMal format status episodes startDate { year month day }'
+const FIELDS =
+  'id idMal type format status episodes duration chapters startDate { year month day } endDate { year month day }'
 const QUERY = `query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids, type: ANIME) {
-  ${FIELDS} relations { edges { relationType node { ${FIELDS} } } } } } }`
+  ${FIELDS} relations { edges { relationType(version: 2) node { ${FIELDS} } } } } } }`
 const PAGE_SIZE = 50
 const ARM_BATCH = 100
 
@@ -116,9 +127,29 @@ const prefetchArm = async (ids: number[]): Promise<void> => {
   for (let i = 0; i < missing.length; i += ARM_BATCH) await fetchArmSeasons(missing.slice(i, i + ARM_BATCH))
 }
 
-/** Loads AniList entries and their TMDB seasons into the cache. false when an AniList request failed. */
+/** Films and specials that are out and continue a story. Only their own page says what follows them. */
+const finishedFilms = (list: AniListMedia[]): AniListMedia[] =>
+  list.flatMap((m) =>
+    (m.relations?.edges ?? [])
+      .filter((e) => e.relationType === 'SEQUEL' && e.node.type === 'ANIME' && !isSeason(e.node) && isDone(e.node))
+      .map((e) => e.node)
+  )
+
+/** The longest chain of films followed: Demon Slayer has two so far. */
+const MAX_FILMS = 4
+
+/** Loads AniList entries, films that follow them and TMDB seasons into the cache. false when an AniList request failed. */
 export const prefetchAnime = async (ids: number[]): Promise<boolean> => {
   await prefetchArm(ids)
+  let next = ids
+  for (let i = 0; i <= MAX_FILMS && next.length; i++) {
+    if (!(await prefetchMedia(next))) return false
+    next = finishedFilms(next.flatMap((id) => mediaCache.get(id)?.media ?? [])).map((m) => m.id)
+  }
+  return true
+}
+
+const prefetchMedia = async (ids: number[]): Promise<boolean> => {
   const now = Date.now()
   const missing = stale(ids, mediaCache)
   for (let i = 0; i < missing.length; i += PAGE_SIZE) {
@@ -170,6 +201,7 @@ const startKey = (m: AniListMedia): number => {
 }
 
 const isSeason = (m: AniListMedia): boolean => SEASON_FORMATS.includes(m.format ?? '')
+const isDone = (m: AniListMedia): boolean => DONE_STATUSES.includes(m.status ?? '')
 
 /**
  * Appends the sequel of the last season when AniList has it but the list lacks it. Not when ARM
@@ -184,6 +216,34 @@ const withSequel = async (list: AniListMedia[]): Promise<AniListMedia[]> => {
   return armCache.get(sequel.id)?.show ? list : [...list, sequel]
 }
 
+const endOf = ({ endDate, startDate }: AniListMedia): number | undefined => {
+  const d = endDate?.year ? endDate : startDate
+  return d?.year ? new Date(d.year, (d.month ?? 12) - 1, d.day ?? 28).getTime() : undefined
+}
+
+/** More of the story is announced, airing or likely. Reads what prefetchAnime loaded for these entries. */
+const hasMoreToCome = (entries: AniListMedia[]): boolean => {
+  const story = entries.map((m) => mediaCache.get(m.id)?.media ?? m)
+  let films = story
+  for (let i = 0; i < MAX_FILMS && films.length; i++) {
+    films = finishedFilms(films).map((m) => mediaCache.get(m.id)?.media ?? m)
+    story.push(...films.filter((film) => !story.some((m) => m.id === film.id)))
+  }
+  const edges = story.flatMap((m) => m.relations?.edges ?? [])
+  // Any form counts: Solo Leveling goes on with a film
+  if (edges.some((e) => e.relationType === 'SEQUEL' && e.node.type === 'ANIME' && !isDone(e.node))) return true
+
+  const out = story.filter(isDone)
+  const ends = out.map(endOf).filter((end): end is number => end !== undefined)
+  return isStoryUnfinished({
+    sources: edges
+      .filter((e) => e.relationType === 'SOURCE')
+      .map(({ node }) => ({ status: node.status, chapters: node.format === 'MANGA' ? node.chapters : null })),
+    minutes: out.reduce((total, m) => total + (m.episodes ?? 0) * (m.duration ?? 24), 0),
+    lastAired: ends.length ? Math.max(...ends) : undefined,
+  })
+}
+
 const toSeason = (m: AniListMedia, tmdbSeason?: number): AnimeSeason => ({
   anilistId: m.id,
   malId: m.idMal ?? undefined,
@@ -191,7 +251,7 @@ const toSeason = (m: AniListMedia, tmdbSeason?: number): AnimeSeason => ({
   episodes: m.episodes ?? 0,
   // Cancelled before it had a date: it never aired
   started: m.status !== 'NOT_YET_RELEASED' && !(m.status === 'CANCELLED' && !m.startDate?.year),
-  done: DONE_STATUSES.includes(m.status ?? ''),
+  done: isDone(m),
 })
 
 /** Same shape as the TMDB info, so progress and release checks work unchanged. */
@@ -217,13 +277,14 @@ export const seasonsToShowInfo = (
   }
 }
 
-export const toLink = (
+const toLink = (
   ordered: AniListMedia[],
   tmdb: TMDBShowInfo,
   tmdbSeasons = new Map<number, number>()
 ): AnimeLink | null => {
   const seasons = ordered.map((m) => toSeason(m, tmdbSeasons.get(m.id)))
-  const info = seasonsToShowInfo(seasons, latestAnimeEpisode(seasons, tmdb), tmdb.ended && seasons.every((s) => s.done))
+  const ended = tmdb.ended && seasons.every((s) => s.done) && !hasMoreToCome(ordered)
+  const info = seasonsToShowInfo(seasons, latestAnimeEpisode(seasons, tmdb), ended)
   if (!info) return null
   return { anilistIds: seasons.map((s) => s.anilistId), malId: seasons[0].malId, seasons, info, tmdb }
 }
@@ -245,7 +306,9 @@ export const findAnimeByTmdbId = async (tmdbId: number): Promise<AnimeLink | nul
   if (!media || !tmdb) return undefined
   // A special TMDB counts inside a season (e.g. Attack on Titan Final Chapters) is a season too
   const entries = media.filter((m) => isSeason(m) || m.format !== 'MOVIE').sort((a, b) => startKey(a) - startKey(b))
-  const link = toLink(await withSequel(entries), tmdb, tmdbSeasons)
+  const ordered = await withSequel(entries)
+  if (!(await prefetchAnime(ordered.map((m) => m.id)))) return undefined
+  const link = toLink(ordered, tmdb, tmdbSeasons)
   return link && canHoldTmdb(link.seasons, tmdb) ? link : null
 }
 
@@ -268,7 +331,10 @@ export const getAnimeShowInfo = async (anilistIds: number[], tmdbId: number): Pr
     const season = armCache.get(id)?.season
     if (season && season > 0) tmdbSeasons.set(id, season)
   }
-  return toLink(await withSequel(stored), tmdb, tmdbSeasons)
+  const ordered = await withSequel(stored)
+  // A sequel added just now has not been read itself
+  if (ordered.length > stored.length && !(await prefetchAnime(ordered.map((m) => m.id)))) return null
+  return toLink(ordered, tmdb, tmdbSeasons)
 }
 
 const progressOf = (show: Show): TMDBAiredEpisode => ({ season: show.currentSeason, episode: show.currentEpisode })
