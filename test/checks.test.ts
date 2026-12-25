@@ -5,6 +5,7 @@ import { buildReminderNotice, isReminderDue, pickReminders, remindersSentToday }
 import { getLatestAiredEpisode } from '../src/services/aired-episode'
 import { imdbToMedia, parseImdbList } from '../src/services/imdb'
 import { titleCandidates, urlTitle } from '../src/services/page-scan'
+import { isStoryUnfinished, type Story } from '../src/services/story'
 import { parseTMDBShowInfo, withEpisodeList } from '../src/services/tmdb'
 import type { TrackedMedia } from '../src/types'
 import { formatMinutes, parseMinutes } from '../src/utils/time'
@@ -57,6 +58,37 @@ test('what TMDB says has aired', () => {
   const next = { ...ended, next_episode_to_air: { season_number: 3, episode_number: 1, air_date: '2026-05-05' } }
   assert.deepEqual(getLatestAiredEpisode(next, '2026-05-05'), { season: 3, episode: 1 }, 'airing today is out')
   assert.deepEqual(getLatestAiredEpisode(next, '2026-05-04'), { season: 2, episode: 8 })
+})
+
+test('whether an anime with nothing announced is likely to go on', () => {
+  const now = new Date(2026, 11, 25).getTime()
+  const guess = (chapters: number | null, episodes: number, aired: Date | null, status = 'FINISHED', minutes = 24) =>
+    isStoryUnfinished({ sources: [{ status, chapters }], minutes: episodes * minutes, lastAired: aired?.getTime() }, now)
+  assert.ok(guess(127, 25, new Date(2026, 2, 29)), "Hell's Paradise")
+  assert.ok(!guess(304, 73, new Date(2026, 3, 4)), 'Fire Force told it all')
+  assert.ok(!guess(108, 37, new Date(2007, 5, 27)), 'Death Note')
+  assert.ok(!guess(293, 12, new Date(2019, 2, 30)), 'chapters left, but nothing for years')
+  assert.ok(guess(null, 12, new Date(2026, 8, 20), 'RELEASING'))
+  assert.ok(guess(null, 12, new Date(2026, 8, 20), 'HIATUS'))
+  assert.ok(!guess(null, 12, null, 'RELEASING'), 'an unknown date is no reason to wait')
+  assert.ok(!guess(50, 0, new Date(2026, 8, 20)), 'unknown length')
+  assert.ok(!guess(60, 12, new Date(2026, 8, 20), 'FINISHED', 48), 'long episodes cover more')
+  assert.ok(!isStoryUnfinished({ sources: [], minutes: 288, lastAired: now }, now), 'an original')
+
+  // More story never makes an end likelier; more anime or more time never makes it less likely
+  const all = (over: Partial<Story>, chapters: number) =>
+    isStoryUnfinished({ sources: [{ status: 'FINISHED', chapters }], minutes: 600, lastAired: now, ...over }, now)
+  for (let chapters = 0; chapters < 400; chapters++) {
+    for (const minutes of [0, 24, 288, 600, 2400]) {
+      for (const years of [0, 1, 2, 3, 4]) {
+        const lastAired = now - years * 365 * 24 * HOUR
+        if (!all({ minutes, lastAired }, chapters)) continue
+        assert.ok(all({ minutes, lastAired }, chapters + 1))
+        assert.ok(all({ minutes, lastAired: now }, chapters))
+        assert.ok(all({ minutes: Math.max(1, minutes / 2), lastAired }, chapters))
+      }
+    }
+  }
 })
 
 test('episode numbers across seasons are recognised from the episode list', () => {
